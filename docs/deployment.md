@@ -1,6 +1,6 @@
 # Deployment guide
 
-For projects using GitHub and Cloudflare Workers Builds. Check the project README for the production branch, preview access and any exceptions.
+This guide covers sites that use GitHub and Cloudflare Workers Builds. Check the project README for the production branch, preview access and any exceptions.
 
 ## Review a change
 
@@ -8,7 +8,9 @@ Push your branch and open a pull request. With [preview builds](https://develope
 
 1. Match the Cloudflare check to the latest commit. If the build failed, an older preview may still be live.
 2. Open the **Deployment URL** for that commit. The **Preview URL** follows the branch and can change during review. [Find both links in GitHub](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/).
-3. Try the change and confirm production is unchanged. For private previews, check that signed-out visitors cannot see the content, even through direct file links.
+3. Try the change and confirm production is unchanged.
+
+For private previews, share only a protected link to the reviewed revision. Check that signed-out visitors cannot see the content, even through direct file links.
 
 ## Release
 

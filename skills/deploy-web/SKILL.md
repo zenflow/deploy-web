@@ -14,7 +14,7 @@ Give reviewers a working link to the exact change. Configure the project so futu
 
 ## Choose one deployment path
 
-Check project requirements, build output, deployment triggers, current version and access. Before connecting accounts, changing access or publishing, check what the user already authorized. Ask only for missing approval. Explain what would go live, who could see it and what access is needed.
+Check project requirements, build output, deployment triggers, current version and access. Prepare the requested setup. Before connecting accounts, changing access or publishing, check what the user already authorized. If approval is missing, explain what would go live, who could see it and the access needed. Then ask only about the open decision. If only sign-in remains, ask for sign-in.
 
 - For a single page, prefer an existing site's preview and release process.
 - Keep a working pipeline and its CLI. For a new GitHub site, prefer [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) with [GitHub checks and preview links](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/). Use GitHub Actions when access rules or verification require it.
@@ -44,6 +44,6 @@ Direct pushes publish too. Keep approval before the push. For server code, use t
 3. Record the previous version. After release, verify the active version and critical live responses. On failure, propose a targeted revert or [rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/). Check compatibility because rollback leaves stored data intact. After an authorized rollback, verify recovery and revert or fix the faulty change in Git before the next release.
 4. When a review closes, follow the retention policy. Retire only the intended Preview. Check withdrawn files on old links and aliases.
 
-Add a short note to the project's existing docs covering triggers, preview audience, checks and any exceptions. Include the [Deployment guide](https://github.com/zenflow/deploy-web/blob/main/docs/deployment.md) link as written. Keep common procedures and rehearsal steps out of the project README.
+In the project's existing docs, summarize triggers, preview audience and checks in one or two sentences. Add the [Deployment guide](https://github.com/zenflow/deploy-web/blob/main/docs/deployment.md) link as written. Preserve project-specific exceptions. Put setup commands and rehearsal steps in the PR or reply instead of the README.
 
 Report what passed locally, what passed live and what still needs access.
