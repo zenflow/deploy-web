@@ -14,7 +14,11 @@ Give reviewers a working link to the exact change. Configure the project so futu
 
 ## Choose one deployment path
 
-Check project requirements, build output, deployment triggers, current version and access. Prepare the requested setup. Before connecting accounts, changing access or publishing, check what the user already authorized. If approval is missing, explain what would go live, who could see it and the access needed. Then ask only about the open decision. If only sign-in remains, ask for sign-in.
+Check project requirements, build output, deployment triggers, current version and access. Prepare the requested setup. Before connecting accounts, changing access or publishing, reuse existing approvals. If only sign-in remains, ask for sign-in.
+
+When approval is missing, state the consequences and proposed access **before** asking about the open decision. A public launch might need just one question.
+
+> Connecting will publish the site and make branch previews public. I'll limit build access to this Worker. Ready to go live?
 
 - For a single page, prefer an existing site's preview and release process.
 - Keep a working pipeline and its CLI. For a new GitHub site, prefer [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) with [GitHub checks and preview links](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/). Use GitHub Actions when access rules or verification require it.
