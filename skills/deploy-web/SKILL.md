@@ -14,13 +14,17 @@ Give reviewers a working link to the exact change. Configure the project so futu
 
 ## Choose one deployment path
 
-Check project requirements, build output, deployment triggers, current version and access. Even a draft PR may expose content. Confirm authorization before connecting accounts, changing access or publishing.
+Check project requirements, build output, deployment triggers, current version and access. Prepare the requested setup. Before connecting accounts, changing access or publishing, reuse existing approvals. If only sign-in remains, ask for sign-in.
+
+When approval is missing, state the consequences and proposed access **before** asking about the open decision. A public launch might need just one question.
+
+> Connecting will publish the site and make branch previews public. I'll limit build access to this Worker. Ready to go live?
 
 - For a single page, prefer an existing site's preview and release process.
 - Keep a working pipeline and its CLI. For a new GitHub site, prefer [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/) with [GitHub checks and preview links](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/). Use GitHub Actions when access rules or verification require it.
 - Follow project skill requirements. When available, consult Cloudflare's `cf-cli` for new sites or projects using `cf`, `wrangler` for Wrangler deployments and `workers-best-practices` for custom code.
-- Check each grant against the actual operations. The generated Builds token can edit other Workers, storage and routes. Even [Editor on one Worker](https://developers.cloudflare.com/workers/authorization/workers/) can publish it. Run untrusted code without credentials.
-- [Previews](https://developers.cloudflare.com/workers/previews/) are public by default. Confirm the audience. Separate test data, secrets and [bindings](https://developers.cloudflare.com/workers/previews/resources/). Before uploading private content, prove signed-out denial with synthetic files on every host, including direct asset and exact deployment URLs.
+- Prefer a [build token](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#api-token) with [Editor on just the target Worker](https://developers.cloudflare.com/workers/authorization/workers/). It can publish that Worker. If the Worker doesn't exist, create it separately with authorized admin access first. The generated token can edit other Workers, storage and routes. Check actual grants before connecting. Explain why any broader access is necessary and get approval before granting it. Run untrusted code without credentials.
+- [Previews](https://developers.cloudflare.com/workers/previews/) are public by default. Verify the intended audience. Separate test data, secrets and [bindings](https://developers.cloudflare.com/workers/previews/resources/). Before uploading private content, prove signed-out denial with synthetic files on every host, including direct asset and exact deployment URLs.
 
 ## Set up automatic builds
 
@@ -44,4 +48,6 @@ Direct pushes publish too. Keep approval before the push. For server code, use t
 3. Record the previous version. After release, verify the active version and critical live responses. On failure, propose a targeted revert or [rollback](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/). Check compatibility because rollback leaves stored data intact. After an authorized rollback, verify recovery and revert or fix the faulty change in Git before the next release.
 4. When a review closes, follow the retention policy. Retire only the intended Preview. Check withdrawn files on old links and aliases.
 
-Keep triggers, access, verification and recovery steps in the project's existing docs. Report what passed locally, what passed live and what still needs access.
+In the project's existing docs, summarize triggers, preview audience and checks in one or two sentences. Add the [Deployment guide](https://github.com/zenflow/deploy-web/blob/main/docs/deployment.md) link as written. Preserve project-specific exceptions. Put setup commands and rehearsal steps in the PR or reply instead of the README.
+
+Report what passed locally, what passed live and what still needs access.

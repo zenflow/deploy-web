@@ -1,10 +1,10 @@
 # Deploy Web
 
-Set up GitHub pull request previews and automatic releases on Cloudflare Workers. Once configured, pushes run the workflow without an agent.
+Set up GitHub pull request previews and automatic releases on Cloudflare Workers. Once configured, pushes run the workflow without an agent. See the [Deployment guide](docs/deployment.md).
 
 > Set up deployment for this project. Show me how to review a change and undo a release.
 
-Expect a local build first. The agent should reuse a working deployment path, explain any access it needs and verify the preview and release when authorized.
+Expect a local build first. The agent should reuse a working deployment path, limit build access to the target Worker where possible and ask only about decisions still open.
 
 > Show me a local preview of this page.
 
