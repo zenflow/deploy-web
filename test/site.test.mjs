@@ -43,6 +43,18 @@ test('an unchanged homepage cannot hide stale assets on either preview URL or pr
   assert.deepEqual(paths, new Set(Object.keys(served)))
 })
 
+test('preview assets need noindex even when the homepage has it', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'public-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  for (const file of ['index.html', 'feed.xml']) writeFileSync(join(dir, file), 'current')
+  const request = async url => new Response('current', {
+    headers: url.endsWith('/') ? {'X-Robots-Tag': 'noindex, nofollow'} : {}
+  })
+  const verify = options => check('https://demo.test', dir, options, request)
+  await assert.rejects(verify({preview: 'pr-1'}), /noindex.*feed\.xml/)
+  await verify({})
+})
+
 test('the protected Worker gates pages and direct files before assets, binds sessions and rejects old links', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'site-'))
   t.after(() => rmSync(directory, {recursive: true, force: true}))
