@@ -34,7 +34,7 @@ test('refuse unsafe hosts, preview names and symlinks', t => {
 test('the pinned CLI uploads only the selected files and keeps secrets behind the gate', async t => {
   let live = {id: 'a', versions: [{version_id: first, percentage: 100}]}
   let manifest, metadata, created
-  const pr = {id: 'p5', name: preview, slug: preview, urls: [moving]}
+  const pr = {id: 'p5', name: preview, slug: preview, urls: [moving + '/']}
   const server = createServer(async (req, res) => {
     const path = req.method + ' ' + req.url.split('/workers/').at(-1)
     const body = await text(req)
@@ -45,7 +45,7 @@ test('the pinned CLI uploads only the selected files and keeps secrets behind th
       result = pr
     } else if (path.startsWith('POST workers/demo/previews/p5/deployments')) {
       metadata = body
-      result = {id: 'd1', urls: [exact]}
+      result = {id: 'd1', urls: [exact + '/']}
     } else if (path.startsWith('POST workers/demo/previews')) {
       created = JSON.parse(body).name
       result = pr
@@ -86,6 +86,13 @@ test('the pinned CLI uploads only the selected files and keeps secrets behind th
   assert.match(metadata, /pr-5-demo\.unit\.workers\.dev/)
   assert.equal(live.id, 'a')
   await api.deploy(review)
+  const locked = fixture(t)
+  stage({...locked, gate: {revision: sha}})
+  await api.deploy({sha, cwd: locked.cwd, current() {}, secrets: review.secrets,
+    verify({moving, version}) { assert.equal(moving, 'https://' + site); assert.equal(version, next) }})
+  assert.match(metadata, /"run_worker_first":true/)
+  assert.match(metadata, /"type":"secret_text","text":"demo-only"/)
+  live = {id: 'a', versions: [{version_id: first, percentage: 100}]}
   const release = fixture(t)
   stage(release)
   let reads = 0

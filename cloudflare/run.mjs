@@ -28,19 +28,22 @@ export async function check(origin, directory, {preview, password, exact, sha}, 
       const asset = readdirSync(directory, {recursive: true, withFileTypes: true})
         .find(f => f.isFile() && !['_headers', '_redirects', 'index.html'].includes(f.name))
       const path = asset ? '/' + join(asset.parentPath.slice(directory.length), asset.name).replace(/^\/+/, '') : '/index.html'
-      const direct = await get(path, {headers: {Range: 'bytes=0-3'}})
-      const denied = r => r.status === 401 && r.headers.get('cache-control')?.includes('no-store')
+      const probes = [page, ...await Promise.all([get(path), get(path, {method: 'HEAD'}),
+        get(path, {headers: {Range: 'bytes=0-3'}})])]
+      for (const r of probes) await r.body?.cancel()
+      const denied = r => r.status === 401 && r.headers.get('cache-control')?.includes('no-store') &&
+        r.headers.get('x-site-revision') === sha
       if (exact) {
-        assert([page, direct].every(r => r.status === 404), 'Alternate host reachable')
+        assert(probes.every(r => [403, 404, 530].includes(r.status)), 'Alternate host reachable')
         return
       }
-      if (denied(page) && denied(direct)) {
+      if (probes.every(denied)) {
         const signIn = await get('/', {method: 'POST', headers: {Origin: origin}, body: new URLSearchParams({password})})
         const cookie = signIn.headers.get('set-cookie')?.split(';')[0]
         assert(signIn.status === 303 && cookie, 'Login failed')
         const response = await get('/?review=' + sha, {headers: {Cookie: cookie}})
         if (response.status === 200 && expected.equals(Buffer.from(await response.arrayBuffer()))) return
-      } else assert([page, direct].every(r => [401, 404, 503].includes(r.status)), 'Unexpected anonymous access')
+      } else assert(probes.every(r => [401, 404, 503].includes(r.status)), 'Unexpected anonymous access')
     } else if (page.status === 200 && expected.equals(Buffer.from(await page.arrayBuffer()))) {
       if (preview) assert.match(page.headers.get('x-robots-tag') ?? '', /\bnoindex\b/i)
       return
@@ -84,8 +87,9 @@ async function run(env) {
   assert(locked === Boolean(password) && (!locked || (password.trim() && password.length <= 256 && !/[\r\n]/.test(password))),
     'Check password-protected and SITE_PASSWORD before upload')
   const links = await api.deploy({preview, cwd, sha, current, secrets: locked && {SITE_PASSWORD: password},
-    async verify({moving, exact}) {
-      if (exact) await check(exact, assets, {preview, password, exact: true, sha})
+    async verify({moving, exact, version}) {
+      const alternate = exact ?? (locked && 'https://' + version.slice(0, 8) + '-' + site)
+      if (alternate) await check(alternate, assets, {preview, password, exact: true, sha})
       await check(moving, assets, {preview, password, sha})
     }})
   if (preview && !locked) summary(`[Review this revision](${links.exact}/) · [Follow this PR](${links.moving}/)`)

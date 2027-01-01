@@ -48,4 +48,7 @@ test('the protected Worker gates pages and direct files before assets, binds ses
   assert.equal(await status('/file.pdf', {headers: {cookie}}), 200)
   await check(origin, directory, {password, sha, preview: 'pr-2'}, request)
   await check('https://old-site.demo.workers.dev', directory, {password, sha, exact: true}, request)
+  await assert.rejects(check(origin, directory, {password, sha, exact: true}, request), /Alternate/)
+  await assert.rejects(check(origin, directory, {password, sha}, (url, init) =>
+    init.method === 'HEAD' ? new Response(null) : request(url, init)), /anonymous access/)
 })

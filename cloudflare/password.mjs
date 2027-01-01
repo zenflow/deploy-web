@@ -51,6 +51,7 @@ export async function protect(request, {host, password, revision, serve, form = 
 export default {
   fetch(request, env) {
     return protect(request, {host: env.SITE_HOST, password: env.SITE_PASSWORD, revision: env.REVISION,
+      headers: {...policy, 'X-Site-Revision': env.REVISION ?? ''},
       serve: env.ASSETS && (async () => {
         const asset = new Request(request)
         asset.headers.delete('Cookie')

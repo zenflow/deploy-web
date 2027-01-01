@@ -55,8 +55,8 @@ export function workers(site, env = process.env, request = fetch) {
     if (preview) {
       const {preview_name, deployment_id, preview_urls, deployment_urls} = result
       const moving = 'https://' + host
-      assert(preview_name === preview && deployment_id && preview_urls.includes(moving), 'Unexpected Preview URL')
-      const exact = deployment_urls.find(url => alternate(url, site) && url !== moving)
+      assert(preview_name === preview && deployment_id && preview_urls.map(origin).includes(moving), 'Unexpected Preview URL')
+      const exact = deployment_urls.map(origin).find(url => alternate(url, site) && url !== moving)
       assert(exact, 'No exact deployment URL on this Worker')
       console.log('Preview deployment', deployment_id, sha)
       await verify({moving, exact})
@@ -88,7 +88,7 @@ export function workers(site, env = process.env, request = fetch) {
     const data = await api(previews + name, {optional: true})
     if (!data) return null
     const {id, urls} = data.result
-    assert(id && data.result.name === name && urls.includes('https://' + host), 'Unexpected Preview identity')
+    assert(id && data.result.name === name && urls.map(origin).includes('https://' + host), 'Unexpected Preview identity')
     return previews + encodeURIComponent(id)
   }
 
@@ -104,8 +104,8 @@ export function workers(site, env = process.env, request = fetch) {
     for (let page = 1; ; page++) {
       const {result, result_info} = await api(path + '/deployments?page=' + page)
       for (const row of result) {
-        assert(row.urls?.length && row.urls.every(url => alternate(url, site)), 'Check nonstandard Preview URLs')
-        row.urls.forEach(url => urls.add(url))
+        assert(row.urls?.length && row.urls.map(origin).every(url => alternate(url, site)), 'Check nonstandard Preview URLs')
+        row.urls.map(origin).forEach(url => urls.add(url))
       }
       assert(Number.isInteger(result_info?.total_pages), 'Missing Preview pagination')
       if (page >= result_info.total_pages) break
@@ -129,6 +129,8 @@ export function workers(site, env = process.env, request = fetch) {
     subdomain: async () => (await api(script + '/subdomain')).result,
     disable: () => api(script + '/subdomain', {method: 'POST', body: {enabled: false, previews_enabled: false}})}
 }
+
+const origin = url => url.replace(/\/$/, '')
 
 function alternate(url, site) {
   return /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(url) && url.endsWith('-' + site)

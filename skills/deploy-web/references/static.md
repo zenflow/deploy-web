@@ -51,7 +51,7 @@ Omit `preview-directory` to use the same directory for both. Stage only intended
 
 Use a private repository. Readers with access to GitHub artifacts can read the files. Set `password-protected: true` under `with` and pass `SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}` under `secrets`. Choose a strong single-line password of up to 256 characters. Before enabling Preview URLs on an existing Worker, check access to every retained [Version URL](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/). The settings can be coupled. Test with synthetic files first.
 
-The [gate](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/password.mjs) runs [before every asset](https://developers.cloudflare.com/workers/static-assets/routing/worker-script/). Sign-in lasts seven days per host. POST to `/logout` to sign out. The review link carries the revision. Alternate hosts are denied and `exact` stays empty. When rotating the password, redeploy or retire every retained preview too.
+The [gate](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/password.mjs) runs [before every asset](https://developers.cloudflare.com/workers/static-assets/routing/worker-script/). Sign-in lasts seven days per host. POST to `/logout` to sign out. The review link carries the revision. The workflow checks signed-out GET, HEAD and Range requests before signing in. It also tests the alternate deployment or version host. The gate rejects these hosts and `exact` stays empty. When rotating the password, redeploy or retire every retained preview too.
 
 ## Prove the setup
 
