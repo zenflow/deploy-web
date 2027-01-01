@@ -10,6 +10,7 @@ import {workers, target} from '../cloudflare/workers.mjs'
 
 const site = 'demo.unit.workers.dev', preview = 'pr-5', sha = 'a'.repeat(40)
 const moving = 'https://pr-5-' + site, exact = 'https://deadbeef-' + site
+const older = 'https://abcdef12-' + site
 const first = '11111111-1111-1111-1111-111111111111', next = '22222222-2222-2222-2222-222222222222'
 const env = {CLOUDFLARE_ACCOUNT_ID: '0'.repeat(32), CLOUDFLARE_API_TOKEN: 'fixture'}
 
@@ -114,14 +115,17 @@ test('the pinned CLI uploads only the selected files and keeps secrets behind th
   assert.equal(live.versions[0].version_id, next)
 })
 
-function previewService(probe) {
+function previewService(probe, pages = [{result: [{urls: [exact]}], result_info: {total_pages: 1}}]) {
   let gone = false
   const request = async (url, {method}) => {
     if (!url.startsWith('https://api.')) return probe(url)
     if (url.endsWith('previews/pr-5')) return gone ? Response.json({errors: [{code: 10025}]}, {status: 404})
       : Response.json({success: true, result: {id: 'p5', name: preview, urls: [moving]}})
-    if (url.endsWith('p5/deployments?page=1'))
-      return Response.json({success: true, result: [{urls: [exact]}], result_info: {total_pages: 1}})
+    if (url.includes('p5/deployments?')) {
+      const page = new URL(url).searchParams.get('page')
+      assert(pages[page - 1], 'Unexpected deployment page ' + page)
+      return Response.json({success: true, ...pages[page - 1]})
+    }
     assert(!gone && url.endsWith('workers/workers/demo/previews/p5') && method === 'DELETE')
     gone = true
     return Response.json({success: true})
@@ -142,6 +146,32 @@ test('retirement rechecks ownership, deletes just one Preview and always checks 
   assert.deepEqual(calls, [moving, exact, moving])
 })
 
+test('inventory follows full pages even when Cloudflare omits result_info', async () => {
+  const urls = Array.from({length: 100}, (_, i) => 'https://' + i + '-' + site)
+  const full = {result: urls.map(url => ({urls: [url]}))}
+  for (const tail of [[], [older]]) {
+    const api = previewService(assert.fail, [full, {result: tail.map(url => ({urls: [url]}))}])()
+    assert.deepEqual((await api.inventory(preview)).urls, [moving, ...urls, ...tail])
+  }
+})
+
+test('inventory honors a smaller page size or a declared total', async () => {
+  const oldest = 'https://12345678-' + site
+  const result = [{urls: [exact]}, {urls: [older]}]
+  for (const result_info of [{per_page: 2}, {total_count: 3}, {total_pages: 2}]) {
+    const api = previewService(assert.fail, [{result, result_info}, {result: [{urls: [oldest]}]}])()
+    assert.deepEqual((await api.inventory(preview)).urls, [moving, exact, older, oldest])
+  }
+})
+
+test('retirement stops before deletion on a repeated or incomplete page', async () => {
+  const start = {result: [{urls: [exact]}], result_info: {total_pages: 2}}
+  const retire = pages => previewService(assert.fail, pages)().retire(preview, assert.fail)
+  await assert.rejects(retire([start, start]), /Repeated Preview/)
+  await assert.rejects(retire([start, {result: []}]), /Incomplete Preview/)
+  await assert.rejects(retire([{...start, result_info: {total_pages: 1, total_count: 2}}]), /Incomplete Preview/)
+})
+
 test('a fresh runner retries saved deployment URLs even if deletion already succeeded', async () => {
   const calls = []
   let offline = true
@@ -149,12 +179,12 @@ test('a fresh runner retries saved deployment URLs even if deletion already succ
     calls.push(url)
     if (url === exact && offline) throw Error('Interrupted')
     return new Response(null, {status: 404})
-  })
+  }, [{result: [{urls: [exact]}, {urls: [older]}]}])
   const saved = JSON.stringify(await connect().inventory(preview))
   const attempt = () => connect().retire(preview, () => {}, JSON.parse(saved))
   await assert.rejects(attempt(), /Interrupted/)
   await assert.rejects(attempt(), /Interrupted/)
   offline = false
   await attempt()
-  assert.deepEqual(calls, [moving, exact, moving, exact, moving, exact])
+  assert.deepEqual(calls, [moving, exact, moving, exact, moving, exact, older])
 })

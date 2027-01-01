@@ -100,16 +100,34 @@ export function workers(site, env = process.env, request = fetch) {
   async function inventory(name) {
     const path = await lookup(name)
     const urls = new Set(['https://' + target(site, name).host])
+    const perPage = 100
+    let pages, total, pageSize, seen = 0
     for (let page = 1; path; page++) {
-      const {result, result_info} = await api(path + '/deployments?page=' + page)
+      const {result, result_info: info} = await api(path + `/deployments?page=${page}&per_page=${perPage}`)
+      assert(Array.isArray(result), 'Invalid Preview deployment list')
+      const before = urls.size
       for (const row of result) {
         assert(row.urls?.length && row.urls.map(origin).every(url => alternate(url, site)), 'Check nonstandard Preview URLs')
         row.urls.map(origin).forEach(url => urls.add(url))
       }
-      assert(Number.isInteger(result_info?.total_pages), 'Missing Preview pagination')
-      if (page >= result_info.total_pages) break
-      assert(result.length, 'Incomplete Preview inventory')
+      // Both totals are optional. Without either, keep going until a short page.
+      pages ??= info?.total_pages
+      total ??= info?.total_count
+      pageSize ??= info?.per_page
+      seen += result.length
+      if (!result.length) {
+        assert(pages == null || (page === 1 && pages <= 1), 'Incomplete Preview inventory')
+        break
+      }
+      assert(urls.size > before, 'Repeated Preview deployment page')
+      if (pages != null) {
+        assert(Number.isInteger(pages) && pages >= page, 'Invalid Preview pagination')
+        if (page === pages) break
+      } else if (total != null) {
+        if (seen >= total) break
+      } else if (result.length < (pageSize ?? perPage)) break
     }
+    assert(total == null || seen === total, 'Incomplete Preview inventory')
     return {path, urls: [...urls]}
   }
 
