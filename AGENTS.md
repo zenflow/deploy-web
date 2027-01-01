@@ -10,12 +10,10 @@ If a guide is unavailable, report which instructions or checks you couldn't veri
 
 ## Required skills
 
-Before starting work, use manage-skills to load and follow
-the skills below. If unable, stop and tell me why.
+Use Manage Skills to load and follow `DietrichGebert/ponytail` and `zenflow/orchestrate-progress`. Stop and report unmet requirements.
 
-- `DietrichGebert/ponytail`
-- `zenflow/orchestrate-progress`
+Before designing, editing or reviewing Cloudflare Workers support, restore missing project dependencies with `npx skills@1 install --frozen-lockfile --agent codex github-copilot --copy` here. Use Manage Skills to load `cf-cli from cloudflare/skills` and `workers-best-practices from cloudflare/skills` from the project. Stop if either fails. Keep their [upstream license](https://github.com/cloudflare/skills/blob/main/LICENSE) and lockfile with development and their installation out of the release and consumer projects.
 
-## Deployment checks
+## Check a change
 
-Use a disposable site with synthetic content. Try both README requests in fresh sessions. Check which requirements load and how the agent handles a changed base, a private asset reachable by another URL and a failed release. Keep live tests separate from local dry runs. Changes here never authorize deploying an app.
+Run `npm ci --ignore-scripts && npm test` with Node 24. Use synthetic files and a local API stand-in. Exercise plain files, generated output with a preview-only page, and a locked site. Check stale revisions, alternate URLs, failure before and after switching traffic, and retirement. Keep live rehearsals separate and obtain approval first.
