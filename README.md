@@ -4,7 +4,7 @@ Set up GitHub pull request previews and automatic releases on Cloudflare Workers
 
 > Set up deployment for this project. Show me how to review a change and undo a release.
 
-Expect a local build first. The agent should reuse a working deployment path, limit build access to the target Worker where possible and ask only about decisions still open.
+Expect local checks first. Keep working deployments. For a new public static site, the [shared workflow](skills/deploy-web/static.md) verifies both PR links, removes closed previews and releases pushes to main. The owner grants access to one Worker.
 
 > Show me a local preview of this page.
 
