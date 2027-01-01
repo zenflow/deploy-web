@@ -115,7 +115,7 @@ test('the pinned CLI uploads only the selected files and keeps secrets behind th
   assert.equal(live.versions[0].version_id, next)
 })
 
-function previewService(probe, pages = [{result: [{urls: [exact]}], result_info: {total_pages: 1}}]) {
+function previewService(probe, pages = [{result: [{urls: [exact]}], result_info: {total_pages: 1}}], deleted = true) {
   let gone = false
   const request = async (url, {method}) => {
     if (!url.startsWith('https://api.')) return probe(url)
@@ -127,10 +127,10 @@ function previewService(probe, pages = [{result: [{urls: [exact]}], result_info:
       return Response.json({success: true, ...pages[page - 1]})
     }
     assert(!gone && url.endsWith('workers/workers/demo/previews/p5') && method === 'DELETE')
-    gone = true
+    gone = deleted
     return Response.json({success: true})
   }
-  return () => workers(site, env, request)
+  return () => workers(site, env, request, async () => {})
 }
 
 test('retirement rechecks ownership, deletes just one Preview and always checks the moving URL', async () => {
@@ -172,12 +172,39 @@ test('retirement stops before deletion on a repeated or incomplete page', async 
   await assert.rejects(retire([{...start, result_info: {total_pages: 1, total_count: 2}}]), /Incomplete Preview/)
 })
 
+function exception(url, code = 1101, marker = 'true') {
+  return new Response(`<title>Worker threw exception | ${new URL(url).host} | Cloudflare </title>
+    <span class="cf-error-code">${code}</span>`, {
+    status: 500, headers: {'Content-Type': 'text/html', 'x-preview-user-error': marker}
+  })
+}
+
+test('only exact links may show the Cloudflare Preview exception after deletion', async () => {
+  const missing = () => new Response(null, {status: 404})
+  const probe = url => url === moving ? missing() : exception(url)
+  await previewService(probe)().retire(preview, () => {})
+  await assert.rejects(previewService(probe, undefined, false)().retire(preview, () => {}), /Preview still exists/)
+  await assert.rejects(previewService(exception)().retire(preview, () => {}), /Preview still responds.*pr-5-/)
+  for (const failure of [
+    () => new Response('still live'),
+    () => new Response(null, {status: 302}),
+    () => new Response('internal error', {status: 500}),
+    () => exception(exact, 1102),
+    () => exception(exact, 1101, 'false'),
+    () => exception(older)
+  ]) {
+    const api = previewService(url => url === moving ? missing() : failure())()
+    await assert.rejects(api.retire(preview, () => {}), /Preview still responds/)
+  }
+})
+
 test('a fresh runner retries saved deployment URLs even if deletion already succeeded', async () => {
   const calls = []
   let offline = true
   const connect = previewService(url => {
     calls.push(url)
     if (url === exact && offline) throw Error('Interrupted')
+    if (url === exact) return exception(url)
     return new Response(null, {status: 404})
   }, [{result: [{urls: [exact]}, {urls: [older]}]}])
   const saved = JSON.stringify(await connect().inventory(preview))

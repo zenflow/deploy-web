@@ -81,7 +81,8 @@ async function run(env) {
   if (process.argv[2] === '--inventory') {
     assert(closed && !rehearsal)
     const plan = await workers(site).inventory(preview)
-    assert(plan.path || Number(env.GITHUB_RUN_ATTEMPT) === 1, 'Lost retirement inventory. Check old links manually.')
+    // After deletion only the saved inventory has the deployment URLs.
+    if (!plan.path && Number(env.GITHUB_RUN_ATTEMPT) !== 1) return
     mkdirSync('retirement', {recursive: true})
     return writeFileSync(record, JSON.stringify(plan), {flag: 'wx'})
   }

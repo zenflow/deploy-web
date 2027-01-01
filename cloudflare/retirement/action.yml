@@ -1,0 +1,31 @@
+name: Preserve Preview URLs across full reruns
+description: Read back this run's inventory before deleting the Preview.
+inputs:
+  site:
+    description: Worker hostname
+    required: true
+runs:
+  using: composite
+  steps:
+    # Re-run all jobs discards workflow artifacts. The run ID stays the same.
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: hashFiles('retirement/preview.json') != ''
+      with:
+        key: retirement-${{ github.run_id }}-${{ inputs.site }}
+        path: retirement/preview.json
+    # A failed cache save can be just a warning. Require a real round trip.
+    - shell: bash
+      run: |
+        if [[ -f retirement/preview.json ]]; then mv retirement/preview.json retirement/current.json; fi
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: retirement-${{ github.run_id }}-${{ inputs.site }}
+        path: retirement/preview.json
+    - shell: bash
+      run: |
+        if [[ "${{ steps.restore.outputs.cache-hit }}" != true ]]; then
+          echo "::error::Missing retirement inventory. If already deleted, check old links manually."
+          exit 1
+        fi
+        if [[ -f retirement/current.json ]]; then cmp retirement/current.json retirement/preview.json; fi

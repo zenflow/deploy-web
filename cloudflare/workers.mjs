@@ -18,7 +18,7 @@ export function target(site, preview) {
 }
 
 // Read only the service's own settings and deployments. Account-wide discovery requires broader access.
-export function workers(site, env = process.env, request = fetch) {
+export function workers(site, env = process.env, request = fetch, pause = delay) {
   const {worker} = target(site)
   const {CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token} = env
   assert(token && /^[\da-f]{32}$/i.test(account), 'Check both Cloudflare Actions secrets')
@@ -144,10 +144,9 @@ export function workers(site, env = process.env, request = fetch) {
     for (const url of urls) {
       for (let attempt = 1; ; attempt++) {
         const r = await request(url, {redirect: 'manual', signal: AbortSignal.timeout(15000)})
-        await r.body?.cancel()
-        if ([404, 410, 530].includes(r.status)) break
+        if (await withdrawn(r, url, urls[0])) break
         assert(attempt < 5, 'Preview still responds at ' + url)
-        await delay(3000)
+        await pause(3000)
       }
     }
     assert.equal(await lookup(name), null, 'Preview still exists')
@@ -159,6 +158,21 @@ export function workers(site, env = process.env, request = fetch) {
 }
 
 const origin = url => url.replace(/\/$/, '')
+
+async function withdrawn(response, url, moving) {
+  // Deleted deployment hosts can return Cloudflare's 1101 page. The moving
+  // URL must already be gone, and the API must still confirm deletion.
+  if (url !== moving && response.status === 500 && response.headers.get('x-preview-user-error') === 'true' &&
+      response.headers.get('content-type')?.startsWith('text/html')) {
+    const html = await response.text()
+    if (!html.includes(`<title>Worker threw exception | ${new URL(url).host} | Cloudflare`) ||
+        !html.includes('<span class="cf-error-code">1101</span>')) return false
+    console.warn('Cloudflare returned Preview error 1101 at ' + url)
+    return true
+  }
+  await response.body?.cancel()
+  return [404, 410, 530].includes(response.status)
+}
 
 function alternate(url, site) {
   return /^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(url) && url.endsWith('-' + site)
