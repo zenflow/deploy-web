@@ -57,7 +57,8 @@ export async function check(origin, directory, {preview, password, exact, sha}, 
     for (let attempt = 1; ; attempt++) {
       const response = await get(path, {headers})
       if (response.status === 200) {
-        if (preview && name === 'index.html') assert.match(response.headers.get('x-robots-tag') ?? '', /\bnoindex\b/i)
+        if (preview) assert.match(response.headers.get('x-robots-tag') ?? '', /(?:^|,)\s*noindex\s*(?:,|$)/i,
+          'Missing noindex at ' + origin + path)
         if (expected.equals(Buffer.from(await response.arrayBuffer()))) return
       } else await response.body?.cancel()
       assert(attempt < 4, 'Missing or stale file at ' + origin + path)
@@ -92,7 +93,10 @@ async function run(env) {
     readFileSync(join(assets, 'index.html'))
     dryRun(cwd, preview)
   }
-  const summary = message => appendFileSync(env.GITHUB_STEP_SUMMARY, message + '\n')
+  function summary(message) {
+    console.log(message)
+    appendFileSync(env.GITHUB_STEP_SUMMARY, message + '\n')
+  }
   if (rehearsal) return summary('Rehearsal only. No Cloudflare credentials or hosted links.')
   const api = workers(site)
   async function current() {
