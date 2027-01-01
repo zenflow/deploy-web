@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {appendFileSync, mkdtempSync, readFileSync, readdirSync} from 'node:fs'
+import {appendFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -19,38 +19,53 @@ export function operation(event, payload, repo) {
   return {sha: pr.head.sha, preview: 'pr-' + payload.number, closed: payload.action === 'closed'}
 }
 
-export async function check(origin, directory, {preview, password, exact, sha}, request = fetch) {
+function route(name) {
+  const path = name.replace(/(^|\/)index\.html$/, '$1').replace(/\.html$/, '')
+  return '/' + path.split('/').map(encodeURIComponent).join('/')
+}
+
+export async function check(origin, directory, {preview, password, exact, sha}, request = fetch, pause = delay) {
   const get = (path, options) => request(origin + path, {redirect: 'manual', signal: AbortSignal.timeout(15000), ...options})
-  const expected = readFileSync(join(directory, 'index.html'))
-  for (let attempt = 1; ; attempt++) {
-    const page = await get('/')
-    if (password) {
-      const asset = readdirSync(directory, {recursive: true, withFileTypes: true})
-        .find(f => f.isFile() && !['_headers', '_redirects', 'index.html'].includes(f.name))
-      const path = asset ? '/' + join(asset.parentPath.slice(directory.length), asset.name).replace(/^\/+/, '') : '/index.html'
-      const probes = [page, ...await Promise.all([get(path), get(path, {method: 'HEAD'}),
-        get(path, {headers: {Range: 'bytes=0-3'}})])]
+  const files = readdirSync(directory, {recursive: true}).filter(name =>
+    !['index.html', '_headers', '_redirects', '.assetsignore'].includes(name) && statSync(join(directory, name)).isFile())
+  const headers = {}
+  if (password) {
+    const path = files.length ? route(files[0]) : '/index.html'
+    const denied = r => r.status === 401 && r.headers.get('cache-control')?.includes('no-store') &&
+      r.headers.get('x-site-revision') === sha
+    for (let attempt = 1; ; attempt++) {
+      const probes = await Promise.all([get('/'), get(path), get(path, {method: 'HEAD'}),
+        get(path, {headers: {Range: 'bytes=0-3'}})])
       for (const r of probes) await r.body?.cancel()
-      const denied = r => r.status === 401 && r.headers.get('cache-control')?.includes('no-store') &&
-        r.headers.get('x-site-revision') === sha
       if (exact) {
         assert(probes.every(r => [403, 404, 530].includes(r.status)), 'Alternate host reachable')
         return
       }
-      if (probes.every(denied)) {
-        const signIn = await get('/', {method: 'POST', headers: {Origin: origin}, body: new URLSearchParams({password})})
-        const cookie = signIn.headers.get('set-cookie')?.split(';')[0]
-        assert(signIn.status === 303 && cookie, 'Login failed')
-        const response = await get('/?review=' + sha, {headers: {Cookie: cookie}})
-        if (response.status === 200 && expected.equals(Buffer.from(await response.arrayBuffer()))) return
-      } else assert(probes.every(r => [401, 404, 503].includes(r.status)), 'Unexpected anonymous access')
-    } else if (page.status === 200 && expected.equals(Buffer.from(await page.arrayBuffer()))) {
-      if (preview) assert.match(page.headers.get('x-robots-tag') ?? '', /\bnoindex\b/i)
-      return
+      if (probes.every(denied)) break
+      assert(probes.every(r => [401, 404, 503].includes(r.status)), 'Unexpected anonymous access')
+      assert(attempt < 4, 'Missing or stale gate at ' + origin)
+      await pause(5000)
     }
-    assert(attempt < 4, 'Missing or stale site at ' + origin)
-    await delay(5000)
+    const signIn = await get('/', {method: 'POST', headers: {Origin: origin}, body: new URLSearchParams({password})})
+    headers.Cookie = signIn.headers.get('set-cookie')?.split(';')[0]
+    assert(signIn.status === 303 && headers.Cookie, 'Login failed')
   }
+
+  async function verify(name) {
+    const path = password && name === 'index.html' ? '/?review=' + sha : route(name)
+    const expected = readFileSync(join(directory, name))
+    for (let attempt = 1; ; attempt++) {
+      const response = await get(path, {headers})
+      if (response.status === 200) {
+        if (preview && name === 'index.html') assert.match(response.headers.get('x-robots-tag') ?? '', /\bnoindex\b/i)
+        if (expected.equals(Buffer.from(await response.arrayBuffer()))) return
+      } else await response.body?.cancel()
+      assert(attempt < 4, 'Missing or stale file at ' + origin + path)
+      await pause(5000)
+    }
+  }
+  await verify('index.html')
+  for (let i = 0; i < files.length; i += 6) await Promise.all(files.slice(i, i + 6).map(verify))
 }
 
 async function run(env) {
@@ -61,9 +76,17 @@ async function run(env) {
   target(site, preview)
   const locked = env.PROTECTED === 'true'
   const rehearsal = env.DRY_RUN === 'true'
-  const cwd = mkdtempSync(join(tmpdir(), 'site-'))
-  let assets
+  const record = 'retirement/preview.json'
+  if (process.argv[2] === '--inventory') {
+    assert(closed && !rehearsal)
+    const plan = await workers(site).inventory(preview)
+    assert(plan.path || Number(env.GITHUB_RUN_ATTEMPT) === 1, 'Lost retirement inventory. Check old links manually.')
+    mkdirSync('retirement', {recursive: true})
+    return writeFileSync(record, JSON.stringify(plan), {flag: 'wx'})
+  }
+  let cwd, assets
   if (!closed) {
+    cwd = mkdtempSync(join(tmpdir(), 'site-'))
     assets = stage({site, preview, cwd, directory: 'output', compatibilityDate: env.COMPATIBILITY_DATE,
       gate: locked && {revision: sha}})
     readFileSync(join(assets, 'index.html'))
@@ -83,7 +106,7 @@ async function run(env) {
     assert.equal(data.state, closed ? 'closed' : 'open', 'Review changed state')
     assert.equal(operation(event, {...payload, pull_request: data}, repo).sha, sha, 'Stale PR')
   }
-  if (closed) return api.retire(preview, current)
+  if (closed) return api.retire(preview, current, JSON.parse(readFileSync(record)))
   assert(locked === Boolean(password) && (!locked || (password.trim() && password.length <= 256 && !/[\r\n]/.test(password))),
     'Check password-protected and SITE_PASSWORD before upload')
   const links = await api.deploy({preview, cwd, sha, current, secrets: locked && {SITE_PASSWORD: password},

@@ -25,8 +25,22 @@ jobs:
       site: demo.example.workers.dev
       dry-run: true
       build: |
-        mkdir -p out/live out/review
+        mkdir -p out/live out/review "$RUNNER_TEMP/output"
+        echo 'Unselected' > "$RUNNER_TEMP/output/report.txt"
         echo 'Live' > out/live/index.html
         echo 'Review' > out/review/index.html
       directory: out/live
       preview-directory: out/review
+  inventory:
+    needs: rehearsal
+    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: output
+      - name: Only the selected edition reached the artifact
+        run: |
+          test "$(ls -A output)" = index.html
+          test "$(cat output/index.html)" = "${{ github.event_name == 'push' && 'Live' || 'Review' }}"

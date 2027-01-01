@@ -97,11 +97,10 @@ export function workers(site, env = process.env, request = fetch) {
     return path && (await api(path + '/deployments/latest')).result
   }
 
-  async function retire(name, current) {
+  async function inventory(name) {
     const path = await lookup(name)
-    if (!path) return
     const urls = new Set(['https://' + target(site, name).host])
-    for (let page = 1; ; page++) {
+    for (let page = 1; path; page++) {
       const {result, result_info} = await api(path + '/deployments?page=' + page)
       for (const row of result) {
         assert(row.urls?.length && row.urls.map(origin).every(url => alternate(url, site)), 'Check nonstandard Preview URLs')
@@ -111,8 +110,19 @@ export function workers(site, env = process.env, request = fetch) {
       if (page >= result_info.total_pages) break
       assert(result.length, 'Incomplete Preview inventory')
     }
-    await current()
-    await api(path, {method: 'DELETE'})
+    return {path, urls: [...urls]}
+  }
+
+  async function retire(name, current, saved) {
+    const {path, urls} = saved ?? await inventory(name)
+    assert(urls[0] === 'https://' + target(site, name).host && urls.every(url => alternate(url, site)),
+      'Unexpected retirement URLs')
+    const existing = await lookup(name)
+    if (existing) {
+      assert.equal(existing, path, 'Preview changed since inventory')
+      await current()
+      await api(existing, {method: 'DELETE'})
+    }
     for (const url of urls) {
       for (let attempt = 1; ; attempt++) {
         const r = await request(url, {redirect: 'manual', signal: AbortSignal.timeout(15000)})
@@ -124,7 +134,7 @@ export function workers(site, env = process.env, request = fetch) {
     }
     assert.equal(await lookup(name), null, 'Preview still exists')
   }
-  return {active, deploy, latest, retire,
+  return {active, deploy, latest, inventory, retire,
     settings: async () => (await api(script + '/settings')).result,
     subdomain: async () => (await api(script + '/subdomain')).result,
     disable: () => api(script + '/subdomain', {method: 'POST', body: {enabled: false, previews_enabled: false}})}

@@ -45,7 +45,7 @@ Change just the `with` block. Run any Bash build or project script on Ubuntu wit
       compatibility-date: '2026-06-01'
 ```
 
-Omit `preview-directory` to use the same directory for both. Stage only intended files. Hidden files travel too. Inspect generated headers, redirects and the production inventory. Keep drafts, credentials and private inputs out of both directories. A fresh job deploys the selected artifact with [`cf --prebuilt`](https://developers.cloudflare.com/cf/projects/#deploy-a-prebuilt-build). Use the job outputs `url` and `exact` for extra app checks.
+Omit `preview-directory` to use the same directory for both. Stage only intended files. Hidden files travel too. Inspect generated headers, redirects and the production inventory. Keep drafts, credentials and private inputs out of both directories. A fresh job deploys the selected artifact with [`cf --prebuilt`](https://developers.cloudflare.com/cf/projects/#deploy-a-prebuilt-build). It checks the served bytes of every selected file at its [canonical URL](https://developers.cloudflare.com/workers/static-assets/routing/advanced/html-handling/), excluding Cloudflare control files. Remove ignored files and redirect sources from the staged output. Use the job outputs `url` and `exact` for extra app checks.
 
 ## Password protection
 

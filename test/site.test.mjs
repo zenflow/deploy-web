@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {mkdtempSync, writeFileSync, rmSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, writeFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
@@ -18,6 +18,29 @@ test('only main publishes, untrusted or unrelated events stop, and PRs use the h
   assert.throws(() => operation('push', {repository, ref: 'refs/heads/dev'}, repo))
   assert.throws(() => operation('pull_request_target', event, repo))
   assert.deepEqual(operation('push', {repository, ref: 'refs/heads/main', after: 'merged'}, repo), {sha: 'merged'})
+})
+
+test('an unchanged homepage cannot hide stale assets on either preview URL or production', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'public-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  mkdirSync(join(dir, 'about'))
+  const files = {'index.html': 'same', 'app.js': 'new', 'about/index.html': 'inner', 'terms.html': 'terms',
+    'a #1.css': 'styles', '_headers': 'rules', '_redirects': 'redirects'}
+  for (const [name, content] of Object.entries(files)) writeFileSync(join(dir, name), content)
+  const served = {'/': 'same', '/app.js': 'old', '/about/': 'inner', '/terms': 'terms', '/a%20%231.css': 'styles'}
+  const paths = new Set()
+  const request = async url => {
+    const {pathname} = new URL(url)
+    paths.add(pathname)
+    return new Response(served[pathname], {headers: {'X-Robots-Tag': 'noindex'}})
+  }
+  const verify = options => check('https://demo.test', dir, options, request, async () => {})
+  for (const options of [{preview: 'pr-1', exact: true}, {preview: 'pr-1'}, {}])
+    await assert.rejects(verify(options), /app\.js/)
+  served['/app.js'] = 'new'
+  paths.clear()
+  await verify({preview: 'pr-1'})
+  assert.deepEqual(paths, new Set(Object.keys(served)))
 })
 
 test('the protected Worker gates pages and direct files before assets, binds sessions and rejects old links', async t => {
@@ -47,6 +70,9 @@ test('the protected Worker gates pages and direct files before assets, binds ses
   assert.equal(await status('/?review=stale', {headers: {cookie}}), 409)
   assert.equal(await status('/file.pdf', {headers: {cookie}}), 200)
   await check(origin, directory, {password, sha, preview: 'pr-2'}, request)
+  await assert.rejects(check(origin, directory, {password, sha}, (url, init) =>
+    url.endsWith('/file.pdf') && init.headers?.Cookie ? new Response('stale') : request(url, init),
+  async () => {}), /file\.pdf/)
   await check('https://old-site.demo.workers.dev', directory, {password, sha, exact: true}, request)
   await assert.rejects(check(origin, directory, {password, sha, exact: true}, request), /Alternate/)
   await assert.rejects(check(origin, directory, {password, sha}, (url, init) =>
