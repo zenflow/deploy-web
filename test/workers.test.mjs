@@ -75,12 +75,15 @@ test('the pinned CLI uploads only the selected files and keeps secrets behind th
     })
   const build = fixture(t)
   writeFileSync(join(build.directory, 'preview.html'), 'sample')
+  const headers = '/*\n  X-Robots-Tag: noindex\n'
+  writeFileSync(join(build.directory, '_headers'), headers)
   stage({...build, preview, gate: {revision: sha}})
   const review = {preview, sha, cwd: build.cwd, secrets: {SITE_PASSWORD: 'demo-only'}, current() {},
     verify(links) { assert.deepEqual(links, {moving, exact}) }}
   await api.deploy(review)
   assert.equal(created, preview)
   assert.deepEqual(Object.keys(manifest).sort(), ['/index.html', '/preview.html'])
+  assert(metadata.includes(headers), 'Missing Preview header rules')
   assert.match(metadata, /"run_worker_first":true/)
   assert.match(metadata, /"type":"secret_text","text":"demo-only"/)
   assert.match(metadata, /pr-5-demo\.unit\.workers\.dev/)
@@ -94,6 +97,8 @@ test('the pinned CLI uploads only the selected files and keeps secrets behind th
   assert.match(metadata, /"type":"secret_text","text":"demo-only"/)
   live = {id: 'a', versions: [{version_id: first, percentage: 100}]}
   const release = fixture(t)
+  const cache = '/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n'
+  writeFileSync(join(release.directory, '_headers'), cache)
   stage(release)
   let reads = 0
   const publish = {sha, cwd: release.cwd, current() {}, verify({version}) { assert.equal(version, next) }}
@@ -104,6 +109,7 @@ test('the pinned CLI uploads only the selected files and keeps secrets behind th
   await assert.rejects(api.deploy({...publish, before: {id: 'a', version: first}}), /Production changed/)
   await api.deploy(publish)
   assert.deepEqual(Object.keys(manifest), ['/index.html'])
+  assert(metadata.includes(JSON.stringify(cache)), 'Missing version header rules')
   assert.doesNotMatch(metadata, /secret_text/)
   assert.equal(live.versions[0].version_id, next)
 })
