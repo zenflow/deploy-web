@@ -26,11 +26,10 @@ function route(name) {
 
 class Exposure extends Error {}
 
-export async function check(origin, directory, {preview, password, exact, sha, custom}, request = fetch, pause = delay) {
+export async function check(origin, directory, {preview, password, exact, sha, customWorker}, request = fetch, pause = delay) {
   const get = (path, options) => request(origin + path, {redirect: 'manual', signal: AbortSignal.timeout(15000), ...options})
   const files = readdirSync(directory, {recursive: true}).filter(name =>
     !['index.html', '_headers', '_redirects', '.assetsignore'].includes(name) && statSync(join(directory, name)).isFile())
-  assert(!custom || password, 'A custom Worker needs a password')
   const headers = {}
   if (password) {
     const login = value => get('/', {method: 'POST', headers: {Origin: origin}, body: new URLSearchParams({password: value})})
@@ -40,9 +39,9 @@ export async function check(origin, directory, {preview, password, exact, sha, c
     for (let attempt = 1; ; attempt++) {
       const probes = await Promise.all([get('/'), get(path), get(path, {method: 'HEAD'}),
         get(path, {headers: {Range: 'bytes=0-3'}})])
-      if (custom && !exact) probes.push(await login(crypto.randomUUID()))
+      if (!exact) probes.push(await login(crypto.randomUUID()))
       for (const r of probes) await r.body?.cancel()
-      if (custom && probes.some(r => r.ok || r.status === 304 || r.headers.has('set-cookie')))
+      if (probes.some(r => r.ok || r.status === 304 || r.headers.has('set-cookie')))
         throw new Exposure('Unexpected anonymous access at ' + origin)
       if (exact) {
         assert(probes.every(r => [403, 404, 530].includes(r.status)), 'Alternate host reachable')
@@ -51,31 +50,35 @@ export async function check(origin, directory, {preview, password, exact, sha, c
       if (probes.every(denied)) break
       assert(probes.every(r => [401, 404, 503].includes(r.status)), 'Unexpected anonymous access')
       assert(attempt < 4, 'Missing or stale gate at ' + origin)
-      await pause(custom ? 15000 : 5000)
+      await pause(5000)
     }
     const signIn = await login(password)
     headers.Cookie = signIn.headers.get('set-cookie')?.split(';')[0]
     assert(signIn.status === 303 && headers.Cookie, 'Login failed')
-    // The app verifies its own URLs. Stored files may have no corresponding reader URL.
-    if (custom) return
   }
 
-  async function verify(name) {
-    const path = password && name === 'index.html' ? '/?review=' + sha : route(name)
-    const expected = readFileSync(join(directory, name))
+  async function verify(path, name) {
+    const expected = name && readFileSync(join(directory, name))
     for (let attempt = 1; ; attempt++) {
-      const response = await get(path, {headers})
+      const response = await get(path, {headers, method: name ? 'GET' : 'HEAD'})
       if (response.status === 200) {
         if (preview) assert.match(response.headers.get('x-robots-tag') ?? '', /(?:^|,)\s*noindex\s*(?:,|$)/i,
           'Missing noindex at ' + origin + path)
-        if (expected.equals(Buffer.from(await response.arrayBuffer()))) return
+        if (!name) {
+          if (response.headers.get('x-site-revision') === sha) return
+        } else if (expected.equals(Buffer.from(await response.arrayBuffer()))) return
       } else await response.body?.cancel()
-      assert(attempt < 4, 'Missing or stale file at ' + origin + path)
+      assert(attempt < 4, 'Missing or stale content at ' + origin + path)
       await pause(5000)
     }
   }
-  await verify('index.html')
-  for (let i = 0; i < files.length; i += 6) await Promise.all(files.slice(i, i + 6).map(verify))
+  const home = password ? '/?review=' + sha : '/'
+  // Only the Worker knows which URLs correspond to its stored files.
+  if (customWorker) return verify(home)
+  await verify(home, 'index.html')
+  for (let i = 0; i < files.length; i += 6) {
+    await Promise.all(files.slice(i, i + 6).map(name => verify(route(name), name)))
+  }
 }
 
 async function run(env) {
@@ -85,8 +88,7 @@ async function run(env) {
   assert.match(sha, /^[a-f0-9]{40}$/)
   target(site, preview)
   const locked = env.PROTECTED === 'true'
-  const custom = env.CUSTOM === 'true'
-  assert(!custom || (locked && payload.repository.private), 'A custom Worker needs a private, protected site')
+  const customWorker = env.CUSTOM_WORKER === 'true'
   const rehearsal = env.DRY_RUN === 'true'
   const record = 'retirement/preview.json'
   if (process.argv[2] === '--inventory') {
@@ -98,12 +100,13 @@ async function run(env) {
   }
   let cwd, assets
   if (!closed) {
+    assert(!locked || payload.repository.private, 'Password protection requires a private repository')
     cwd = mkdtempSync(join(tmpdir(), 'site-'))
-    const bundle = custom ? readFileSync('output/worker.mjs') : undefined
-    if (custom) assert(bundle.length, 'Empty Worker')
-    assets = stage({site, preview, cwd, directory: custom ? 'output/assets' : 'output', compatibilityDate: env.COMPATIBILITY_DATE,
-      gate: locked && {revision: sha, bundle}})
-    if (!custom) readFileSync(join(assets, 'index.html'))
+    assets = stage({site, preview, cwd, compatibilityDate: env.COMPATIBILITY_DATE,
+      directory: customWorker ? 'output/assets' : 'output',
+      script: customWorker && {revision: sha, bundle: readFileSync('output/worker.mjs')},
+      gate: locked && {revision: sha}})
+    if (!customWorker) readFileSync(join(assets, 'index.html'))
     dryRun(cwd, preview)
   }
   function summary(message) {
@@ -133,7 +136,7 @@ async function run(env) {
   const links = await api.deploy({preview, cwd, sha, current, secrets: locked && {SITE_PASSWORD: password},
     async verify({moving, exact, version}) {
       const alternate = exact ?? (locked && 'https://' + version.slice(0, 8) + '-' + site)
-      const options = {preview, password, sha, custom}
+      const options = {preview, password, sha, customWorker}
       try {
         if (alternate) await check(alternate, assets, {...options, exact: true})
         await check(moving, assets, options)

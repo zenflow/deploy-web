@@ -8,7 +8,7 @@ on:
       build: {type: string}
       compatibility-date: {type: string, default: '2027-01-01'}
       password-protected: {type: boolean, default: false}
-      protected-worker: {type: boolean, default: false}
+      custom-worker: {type: boolean, default: false}
       dry-run: {type: boolean, default: false}
     secrets:
       CLOUDFLARE_ACCOUNT_ID: {required: false}
@@ -28,7 +28,7 @@ jobs:
   build:
     if: >-
       github.event.action != 'closed' &&
-      (!(inputs.password-protected || inputs.protected-worker) || github.event.repository.private) &&
+      (!inputs.password-protected || github.event.repository.private) &&
       ((github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted) ||
        (github.event_name == 'pull_request' && github.base_ref == 'main' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
@@ -53,7 +53,7 @@ jobs:
         id: prepare
         env:
           BUILD: ${{ inputs.build }}
-          ENTRY: ${{ inputs.protected-worker && 'worker.mjs' || 'index.html' }}
+          ENTRY: ${{ inputs.custom-worker && 'worker.mjs' || 'index.html' }}
         run: |
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           bash -eo pipefail -c "$BUILD"
@@ -80,8 +80,6 @@ jobs:
          github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    env:
-      PROTECTED: ${{ inputs.password-protected || inputs.protected-worker }}
     outputs:
       url: ${{ steps.deploy.outputs.url }}
       exact: ${{ steps.deploy.outputs.exact }}
@@ -103,13 +101,13 @@ jobs:
           path: output
       # Protected previews need their deployment URLs even after deletion.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: github.event.action == 'closed' && env.PROTECTED == 'true' && !inputs.dry-run && github.run_attempt > 1
+        if: github.event.action == 'closed' && inputs.password-protected && !inputs.dry-run && github.run_attempt > 1
         with:
           pattern: retirement-${{ inputs.site }}
           merge-multiple: true
           path: retirement
       - id: inventory
-        if: github.event.action == 'closed' && env.PROTECTED == 'true' && !inputs.dry-run && hashFiles('retirement/preview.json') == ''
+        if: github.event.action == 'closed' && inputs.password-protected && !inputs.dry-run && hashFiles('retirement/preview.json') == ''
         env:
           SITE: ${{ inputs.site }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -127,7 +125,8 @@ jobs:
           SITE: ${{ inputs.site }}
           COMPATIBILITY_DATE: ${{ inputs.compatibility-date }}
           DRY_RUN: ${{ inputs.dry-run }}
-          CUSTOM: ${{ inputs.protected-worker }}
+          PROTECTED: ${{ inputs.password-protected }}
+          CUSTOM_WORKER: ${{ inputs.custom-worker }}
           CLOUDFLARE_ACCOUNT_ID: ${{ !inputs.dry-run && secrets.CLOUDFLARE_ACCOUNT_ID || '' }}
           CLOUDFLARE_API_TOKEN: ${{ !inputs.dry-run && secrets.CLOUDFLARE_API_TOKEN || '' }}
           SITE_PASSWORD: ${{ !inputs.dry-run && secrets.SITE_PASSWORD || '' }}
