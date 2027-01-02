@@ -4,7 +4,7 @@ import {join} from 'node:path'
 import {target} from './workers.mjs'
 
 // Use Cloudflare Build Output v1 so cf consumes files without executing a project's configuration.
-export function stage({cwd, directory, site, preview, compatibilityDate, gate}) {
+export function stage({cwd, directory, site, preview, compatibilityDate, gate, script}) {
   const {worker, host} = target(site, preview)
   const root = join(cwd, '.cloudflare/output/v1')
   const output = join(root, 'workers/default')
@@ -20,16 +20,18 @@ export function stage({cwd, directory, site, preview, compatibilityDate, gate}) 
   }
   mkdirSync(output, {recursive: true})
   cpSync(directory, assets, {recursive: true, force: false, errorOnExist: true})
-  if (gate) {
-    assert(gate.revision, 'A protected build needs a revision')
+  if (script || gate) {
+    const {revision, bundle, assets: rules, env} = script || gate
+    assert(revision, 'A Worker needs a revision')
+    if (script) assert(bundle?.length, 'Empty Worker')
     const text = value => ({type: 'text', value})
-    config.observability = {enabled: false}
-    config.assets = {runWorkerFirst: true, ...gate.assets}
+    if (gate) config.observability = {enabled: false}
+    config.assets = {runWorkerFirst: true, ...rules}
     assert.equal(config.assets.runWorkerFirst, true)
-    config.env = {ASSETS: {type: 'assets'}, SITE_HOST: text(host), REVISION: text(gate.revision), ...gate.env}
+    config.env = {ASSETS: {type: 'assets'}, SITE_HOST: text(host), REVISION: text(revision), ...env}
     config.manifest = {type: 'complete', mainModule: 'index.mjs', modules: {'index.mjs': {type: 'esm'}}}
     mkdirSync(join(output, 'bundle'))
-    writeFileSync(join(output, 'bundle/index.mjs'), gate.bundle ?? readFileSync(new URL('password.mjs', import.meta.url)))
+    writeFileSync(join(output, 'bundle/index.mjs'), bundle ?? readFileSync(new URL('password.mjs', import.meta.url)))
   }
   writeFileSync(join(root, 'config.json'), JSON.stringify({buildContext: {isPreview: Boolean(preview)}}))
   writeFileSync(join(output, 'worker.config.json'), JSON.stringify(config))

@@ -90,6 +90,15 @@ test('the pinned CLI uploads only the selected files and keeps secrets behind th
   assert.match(metadata, /pr-5-demo\.unit\.workers\.dev/)
   assert.equal(live.id, 'a')
   await api.deploy(review)
+  const script = {revision: sha, bundle: 'export default {fetch() { return new Response("custom") }}'}
+  for (const protectedSite of [false, true]) {
+    const app = fixture(t)
+    stage({...app, preview, script, gate: protectedSite && {revision: sha}})
+    await api.deploy({...review, cwd: app.cwd, secrets: protectedSite && review.secrets})
+    assert(metadata.includes(script.bundle))
+    assert.match(metadata, /"run_worker_first":true/)
+    assert.equal(metadata.includes('secret_text'), protectedSite)
+  }
   const locked = fixture(t)
   stage({...locked, gate: {revision: sha}})
   await api.deploy({sha, cwd: locked.cwd, current() {}, secrets: review.secrets,

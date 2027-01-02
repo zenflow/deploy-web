@@ -8,6 +8,7 @@ on:
       build: {type: string}
       compatibility-date: {type: string, default: '2027-01-01'}
       password-protected: {type: boolean, default: false}
+      custom-worker: {type: boolean, default: false}
       dry-run: {type: boolean, default: false}
     secrets:
       CLOUDFLARE_ACCOUNT_ID: {required: false}
@@ -52,10 +53,11 @@ jobs:
         id: prepare
         env:
           BUILD: ${{ inputs.build }}
+          ENTRY: ${{ inputs.custom-worker && 'worker.mjs' || 'index.html' }}
         run: |
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           bash -eo pipefail -c "$BUILD"
-          [[ "$(realpath "$DIRECTORY")" == "$GITHUB_WORKSPACE/"* && -f "$DIRECTORY/index.html" ]]
+          [[ "$(realpath "$DIRECTORY")" == "$GITHUB_WORKSPACE/"* && -f "$DIRECTORY/$ENTRY" ]]
           test ! -L "$DIRECTORY"
           test -z "$(find "$DIRECTORY" \( -type l -o -name .git -o -name '.env*' -o -name '.dev.vars*' -o -name .npmrc -o -name node_modules \) -print -quit)"
           out=$(mktemp -d "$RUNNER_TEMP/site.XXXXXXXX")
@@ -124,6 +126,7 @@ jobs:
           COMPATIBILITY_DATE: ${{ inputs.compatibility-date }}
           DRY_RUN: ${{ inputs.dry-run }}
           PROTECTED: ${{ inputs.password-protected }}
+          CUSTOM_WORKER: ${{ inputs.custom-worker }}
           CLOUDFLARE_ACCOUNT_ID: ${{ !inputs.dry-run && secrets.CLOUDFLARE_ACCOUNT_ID || '' }}
           CLOUDFLARE_API_TOKEN: ${{ !inputs.dry-run && secrets.CLOUDFLARE_API_TOKEN || '' }}
           SITE_PASSWORD: ${{ !inputs.dry-run && secrets.SITE_PASSWORD || '' }}

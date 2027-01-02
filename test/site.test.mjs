@@ -55,6 +55,25 @@ test('preview assets need noindex even when the homepage has it', async t => {
   await verify({})
 })
 
+test('a public Worker can serve its own URLs on both preview hosts and production', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'site-'))
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  writeFileSync(join(directory, 'data.bin'), 'internal')
+  const origin = 'https://demo.test', sha = 'a'.repeat(40)
+  const verify = (options, revision = sha, robots = 'noindex') =>
+    check(origin, directory, {customWorker: true, sha, ...options}, (url, init) => {
+      assert.equal(url, origin + '/')
+      assert.equal(init.method, 'HEAD')
+      assert(!init.headers.Cookie)
+      return new Response(null, {headers: {'X-Site-Revision': revision, 'X-Robots-Tag': robots}})
+    }, async () => {})
+  for (const options of [{preview: 'pr-1', exact: true}, {preview: 'pr-1'}, {}]) {
+    await verify(options)
+    await assert.rejects(verify(options, 'old'), /stale/)
+  }
+  await assert.rejects(verify({preview: 'pr-1'}, sha, ''), /noindex/)
+})
+
 test('the protected Worker gates pages and direct files before assets, binds sessions and rejects old links', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'site-'))
   t.after(() => rmSync(directory, {recursive: true, force: true}))
@@ -82,6 +101,25 @@ test('the protected Worker gates pages and direct files before assets, binds ses
   assert.equal(await status('/?review=stale', {headers: {cookie}}), 409)
   assert.equal(await status('/file.pdf', {headers: {cookie}}), 200)
   await check(origin, directory, {password, sha, preview: 'pr-2'}, request)
+
+  await check(origin, directory, {password, sha, customWorker: true}, async (url, init) => {
+    const response = await request(url, init)
+    if (!init.headers?.Cookie) return response
+    assert.equal(url, origin + '/?review=' + sha)
+    assert.equal(init.method, 'HEAD')
+    assert.equal(response.status, 200)
+    return new Response(null, {headers: {'X-Site-Revision': sha}})
+  })
+  for (const customWorker of [false, true]) {
+    const options = {password, sha, customWorker}
+    await assert.rejects(check(origin, directory, {...options, sha: 'old'}, request,
+      async ms => assert.equal(ms, 5000)), /stale gate/)
+    await assert.rejects(check(origin, directory, options, (url, init) =>
+      init.method === 'POST' && init.body.get('password') !== password
+        ? new Response(null, {status: 303, headers: {'Set-Cookie': 'access=granted'}}) : request(url, init)), /anonymous access/)
+    await assert.rejects(check(origin, directory, {...options, exact: true}, () => new Response(null)), /anonymous access/)
+  }
+
   await assert.rejects(check(origin, directory, {password, sha}, (url, init) =>
     url.endsWith('/file.pdf') && init.headers?.Cookie ? new Response('stale') : request(url, init),
   async () => {}), /file\.pdf/)
