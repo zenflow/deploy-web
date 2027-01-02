@@ -18,7 +18,7 @@ export function target(site, preview) {
 }
 
 // Read only the service's own settings and deployments. Account-wide discovery requires broader access.
-export function workers(site, env = process.env, request = fetch) {
+export function workers(site, env = process.env, request = fetch, pause = delay) {
   const {worker} = target(site)
   const {CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token} = env
   assert(token && /^[\da-f]{32}$/i.test(account), 'Check both Cloudflare Actions secrets')
@@ -32,7 +32,8 @@ export function workers(site, env = process.env, request = fetch) {
       body: JSON.stringify(body)
     })
     const data = await response.json()
-    if (optional && response.status === 404 && data.errors?.some(e => e.code === 10025)) return null
+    if (optional && response.status === 404 && data.success === false &&
+        data.errors?.length === 1 && data.errors[0].code === 10025) return null
     assert(response.ok && data.success, `Cloudflare ${method} ${path} HTTP ${response.status}${JSON.stringify(data.errors?.map(e => e.code))}`)
     return data
   }
@@ -88,8 +89,9 @@ export function workers(site, env = process.env, request = fetch) {
     const data = await api(previews + name, {optional: true})
     if (!data) return null
     const {id, urls} = data.result
-    assert(id && data.result.name === name && urls.map(origin).includes('https://' + host), 'Unexpected Preview identity')
-    return previews + encodeURIComponent(id)
+    assert(typeof id === 'string' && /^[\w-]+$/.test(id) && data.result.name === name &&
+      urls.map(origin).includes('https://' + host), 'Unexpected Preview identity')
+    return previews + id
   }
 
   async function latest(name) {
@@ -132,27 +134,34 @@ export function workers(site, env = process.env, request = fetch) {
   }
 
   async function retire(name, current, saved) {
-    const {path, urls} = saved ?? await inventory(name)
+    const plan = saved ?? await inventory(name)
+    const {urls} = plan
     assert(urls[0] === 'https://' + target(site, name).host && urls.every(url => alternate(url, site)),
       'Unexpected retirement URLs')
+    return removePreview(name, current, plan)
+  }
+
+  async function removePreview(name, current, plan) {
     const existing = await lookup(name)
+    if (existing && plan) assert.equal(existing, plan.path, 'Preview changed since inventory')
+    await current()
     if (existing) {
-      assert.equal(existing, path, 'Preview changed since inventory')
-      await current()
+      assert.equal(await lookup(name), existing, 'Preview changed before deletion')
       await api(existing, {method: 'DELETE'})
     }
-    for (const url of urls) {
+    for (const url of plan?.urls ?? []) {
       for (let attempt = 1; ; attempt++) {
         const r = await request(url, {redirect: 'manual', signal: AbortSignal.timeout(15000)})
         await r.body?.cancel()
         if ([404, 410, 530].includes(r.status)) break
         assert(attempt < 5, 'Preview still responds at ' + url)
-        await delay(3000)
+        await pause(3000)
       }
     }
     assert.equal(await lookup(name), null, 'Preview still exists')
   }
   return {active, deploy, latest, inventory, retire,
+    retirePublic: (name, current) => removePreview(name, current),
     settings: async () => (await api(script + '/settings')).result,
     subdomain: async () => (await api(script + '/subdomain')).result,
     disable: () => api(script + '/subdomain', {method: 'POST', body: {enabled: false, previews_enabled: false}})}

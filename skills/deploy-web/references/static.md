@@ -55,6 +55,8 @@ The [gate](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/password
 
 ## Prove the setup
 
-Use a visible edit and a second commit. Verify the change on each review link, unchanged production, then retirement. For protected files try signed-out GET, HEAD, Range, wrong credentials, authenticated downloads and old links after a change. Repeat this rehearsal when the relevant behavior changes. Keep app-specific checks such as PDF seeking.
+Use two visibly different commits on a test PR. For a public preview, save the moving link and both revision links from the runs. Verify each revision and that the moving link follows the update. Close without merging. Check all three links independently after closure and again after rerunning cleanup. Confirm none serve the preview and production stayed unchanged. A server error alone cannot prove deletion.
+
+For protected files try signed-out GET, HEAD, Range, wrong credentials and authenticated downloads. Verify old links and direct file URLs cannot serve withdrawn files after an update or closure. Keep app-specific checks such as PDF seeking. Repeat this rehearsal when the relevant behavior changes.
 
 For branch reviews before a PR, custom file delivery or independent publication gates, keep those decisions in the app and use the same [staging](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/static.mjs) and [deployment](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/workers.mjs) modules at one reviewed revision. Preserve the existing approval and withdrawal checks. Never upload private asset parts as a public site.

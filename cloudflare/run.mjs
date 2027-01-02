@@ -107,10 +107,14 @@ async function run(env) {
     assert(response.ok, 'Cannot confirm the current GitHub revision')
     const data = await response.json()
     if (!preview) return assert.equal(data.object.sha, sha, 'Stale main')
+    assert.equal(data.number, payload.number, 'Unexpected PR')
     assert.equal(data.state, closed ? 'closed' : 'open', 'Review changed state')
     assert.equal(operation(event, {...payload, pull_request: data}, repo).sha, sha, 'Stale PR')
   }
-  if (closed) return api.retire(preview, current, JSON.parse(readFileSync(record)))
+  if (closed) {
+    if (!locked) return api.retirePublic(preview, current)
+    return api.retire(preview, current, JSON.parse(readFileSync(record)))
+  }
   assert(locked === Boolean(password) && (!locked || (password.trim() && password.length <= 256 && !/[\r\n]/.test(password))),
     'Check password-protected and SITE_PASSWORD before upload')
   const links = await api.deploy({preview, cwd, sha, current, secrets: locked && {SITE_PASSWORD: password},
