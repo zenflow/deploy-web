@@ -57,11 +57,13 @@ The [gate](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/password
 
 When a download spans private files, keep the same workflow and set both `password-protected: true` and `protected-worker: true`. In the selected directory build only these three entries.
 
-- `assets/` holds private storage. Every file must return 404 to a signed-in direct request.
+- `assets/` holds the files available to the Worker. The app decides which ones a signed-in reader can open directly.
 - `worker.mjs` is a single bundled ES module. Import [`protect`](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/password.mjs) in the source. Pass `env.SITE_HOST`, `env.SITE_PASSWORD` and `env.REVISION` as host, password and revision. Serve through its authenticated callback using `env.ASSETS`. Return `X-Site-Revision: <revision>` on challenges and successes. Test the actual bundle with a disposable password before upload. The workflow runs this Worker first. Your code is responsible for calling the gate.
-- `routes.json` maps each reader path to an object with a lowercase hex `sha256` of the final bytes. Include `/index.html`. Directory indexes get a trailing-slash check too. Use simple absolute paths with letters, digits, dots, slashes, underscores and hyphens.
+- `routes.json` is a JSON object keyed by protected paths, including `/index.html`. Only the keys matter. Directory indexes get a trailing-slash check too. Use absolute paths with letters, digits, dots, slashes, underscores and hyphens.
 
-Only `assets/` enters storage. The deployment job reads the bundle as data. It checks anonymous access, bad passwords, alternate hosts, hidden assets and signed-in file hashes. On exposure it attempts to retire the affected Preview or disable the still-current production address. Verify containment before retrying. Keep application checks such as PDF seeking in the consuming project.
+Only `assets/` enters storage. The deployment job reads the bundle as data. It checks signed-out access to every route and stored file, a wrong password, the alternate host and the signed-in review link. On anonymous exposure it attempts to retire the affected Preview or disable the still-current production address. Verify containment before retrying.
+
+Use the workflow's `url` output to check the files your Worker serves and any it must hide after login. Require that check before publication. The app can verify the bytes while testing features such as download resumption.
 
 ## Prove the setup
 

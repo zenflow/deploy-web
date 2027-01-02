@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict'
-import {hash} from 'node:crypto'
-import {protect} from '../cloudflare/password.mjs'
 import {mkdirSync, mkdtempSync, writeFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -93,58 +91,40 @@ test('the protected Worker gates pages and direct files before assets, binds ses
     init.method === 'HEAD' ? new Response(null) : request(url, init)), /anonymous access/)
 })
 
-test('a protected Worker serves only the logical URLs, including directory indexes', async t => {
+test('custom Workers check the gate on routes and assets, leaving signed-in files to the app', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'private-'))
   t.after(() => rmSync(dir, {recursive: true, force: true}))
   const assets = join(dir, 'assets')
   mkdirSync(assets)
   writeFileSync(join(assets, 'internal.bin'), 'part')
-  writeFileSync(join(dir, 'worker.mjs'), 'throw Error("never execute a build with credentials")')
-  const routes = {'/index.html': {sha256: hash('sha256', 'home')}, '/file.txt': {sha256: hash('sha256', 'file')}}
-  const load = value => {
-    writeFileSync(join(dir, 'routes.json'), JSON.stringify(value))
+  writeFileSync(join(dir, 'worker.mjs'), 'throw Error("do not execute")')
+  const load = extra => {
+    writeFileSync(join(dir, 'routes.json'), JSON.stringify({'/index.html': {}, ...extra}))
     return protectedWorker(dir)
   }
-  for (const bad of [{}, {...routes, '/..': routes['/index.html']}, {...routes, '//other': {}}, {...routes, '/bad': {sha256: 'bad'}}])
-    assert.throws(() => load(bad))
-  const {bundle} = load(routes)
-  assert.match(bundle.toString(), /never execute/)
+  for (const path of ['/..', '//other', 'other']) assert.throws(() => load({[path]: {}}))
+  const {paths} = load({'/docs/index.html': {}, '/book.pdf': {}})
+  assert(paths.includes('/docs/'))
   const origin = 'https://pr-1-demo.team.workers.dev'
-  const sha = 'a'.repeat(40), password = 'sample only'
-  const worker = async (url, options) => {
-    const request = new Request(url, options)
-    if (options.body) request.headers.set('Content-Length', String(options.body.toString().length))
-    return protect(request, {host: new URL(origin).host, password, revision: sha,
-      headers: {'Cache-Control': 'private, no-store', 'X-Site-Revision': sha, 'X-Robots-Tag': 'noindex'},
-      serve() {
-        switch (new URL(url).pathname) {
-          case '/': case '/index.html': return new Response('home', {headers: {'X-Site-Revision': sha, 'X-Robots-Tag': 'noindex'}})
-          case '/file.txt': return new Response('file', {headers: {'X-Site-Revision': sha, 'X-Robots-Tag': 'noindex'}})
-          default: return new Response(null, {status: 404})
-        }
-      }})
+  const options = {password: 'sample', sha: 'a'.repeat(40), preview: 'pr-1', paths}
+  const headers = {'X-Site-Revision': options.sha, 'X-Robots-Tag': 'noindex', 'Cache-Control': 'no-store'}
+  const worker = (url, init) => {
+    if (init.body?.get('password') === options.password) return new Response(null, {status: 303, headers: {'Set-Cookie': 'session=ok'}})
+    if (!init.headers?.Cookie) return new Response(null, {status: 401, headers})
+    assert.equal(init.method, 'HEAD', 'do not download the app files a second time')
+    assert.equal(url, origin + '/?review=' + options.sha)
+    return new Response(null, {headers})
   }
-  const options = {password, sha, preview: 'pr-1', routes}
   const verify = request => check(origin, assets, options, request, async () => {})
   await verify(worker)
-  let transient = true
-  await verify((url, init) => {
-    if (transient && url.endsWith('/file.txt') && init.method === 'HEAD') {
-      transient = false
-      return new Response(null, {status: 404})
-    }
-    return worker(url, init)
-  })
-  assert(!transient)
-  await assert.rejects(verify((url, init) => init.method === 'HEAD' ? new Response(null, {status: 404}) : worker(url, init)), /stale gate/)
-  await check('https://old-demo.team.workers.dev', assets, {...options, exact: true}, worker)
   await assert.rejects(check(origin, assets, {...options, password: ''}, worker), /protected/)
+  await assert.rejects(verify((url, init) => init.method === 'HEAD' ? new Response(null, {status: 404}) : worker(url, init)), /stale gate/)
   for (const leak of [
-    (url, init) => url.endsWith('/file.txt') && init.method === 'HEAD',
-    (url, init) => url.endsWith('/internal.bin') && init.headers?.Cookie,
-    (url, init) => url.endsWith('/index.html') && init.headers?.Range,
-    (url, init) => init.body && init.body.get('password') !== password
+    (url, init) => url.endsWith('/book.pdf') && init.method === 'HEAD',
+    (url, init) => url.endsWith('/internal.bin') && !init.headers?.Cookie,
+    (url, init) => url.endsWith('/docs/') && init.headers?.Range,
+    (url, init) => init.body && init.body.get('password') !== options.password
   ]) await assert.rejects(verify((url, init) => leak(url, init) ? new Response(null, {status: 304}) : worker(url, init)), Exposure)
-  routes['/file.txt'].sha256 = hash('sha256', 'changed')
-  await assert.rejects(verify(worker), /stale file.*file.txt/)
+  headers['X-Site-Revision'] = 'stale'
+  await assert.rejects(verify(worker), /stale gate/)
 })
