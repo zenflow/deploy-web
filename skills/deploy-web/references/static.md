@@ -55,15 +55,9 @@ The [gate](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/password
 
 ### Custom delivery behind the password
 
-When a download spans private files, keep the same workflow and set both `password-protected: true` and `protected-worker: true`. In the selected directory build only these three entries.
+If the site already has a Worker that serves files differently, use `protected-worker: true` instead of `password-protected: true`. The same password and private repository rules apply. Build one bundled `worker.mjs` and an `assets/` directory. Only that directory enters asset storage.
 
-- `assets/` holds the files available to the Worker. The app decides which ones a signed-in reader can open directly.
-- `worker.mjs` is a single bundled ES module. Import [`protect`](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/password.mjs) in the source. Pass `env.SITE_HOST`, `env.SITE_PASSWORD` and `env.REVISION` as host, password and revision. Serve through its authenticated callback using `env.ASSETS`. Return `X-Site-Revision: <revision>` on challenges and successes. Test the actual bundle with a disposable password before upload. The workflow runs this Worker first. Your code is responsible for calling the gate.
-- `routes.json` is a JSON object keyed by protected paths, including `/index.html`. Only the keys matter. Directory indexes get a trailing-slash check too. Use absolute paths with letters, digits, dots, slashes, underscores and hyphens.
-
-Only `assets/` enters storage. The deployment job reads the bundle as data. It checks signed-out access to every route and stored file, a wrong password, the alternate host and the signed-in review link. On anonymous exposure it attempts to retire the affected Preview or disable the still-current production address. Verify containment before retrying.
-
-Use the workflow's `url` output to check the files your Worker serves and any it must hide after login. Require that check before publication. The app can verify the bytes while testing features such as download resumption.
+Call [`protect`](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/password.mjs) with the supplied host, revision and password. Set `X-Site-Revision` on the password challenge. Test the bundle before upload. The workflow samples the gate on both hosts and verifies sign-in. If a probe reveals anonymous access, it tries to retire the Preview or disable the affected live address. Use the `url` output to check your review link, routes and file contents before publishing.
 
 ## Prove the setup
 

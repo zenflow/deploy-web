@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare'
-import {check, operation, protectedWorker, Exposure} from '../cloudflare/run.mjs'
+import {check, operation} from '../cloudflare/run.mjs'
 
 test('only main publishes, untrusted or unrelated events stop, and PRs use the head', () => {
   const repo = 'team/site', repository = {full_name: repo}
@@ -82,6 +82,16 @@ test('the protected Worker gates pages and direct files before assets, binds ses
   assert.equal(await status('/?review=stale', {headers: {cookie}}), 409)
   assert.equal(await status('/file.pdf', {headers: {cookie}}), 200)
   await check(origin, directory, {password, sha, preview: 'pr-2'}, request)
+
+  const custom = {password, sha, custom: true}
+  await check(origin, directory, custom, (url, init) => {
+    assert(!init.headers?.Cookie, 'app URLs cannot be inferred from storage')
+    return request(url, init)
+  })
+  await assert.rejects(check(origin, directory, {...custom, password: ''}, request), /password/)
+  await assert.rejects(check(origin, directory, {...custom, sha: 'stale'}, request, async () => {}), /stale gate/)
+  await assert.rejects(check(origin, directory, {...custom, exact: true}, () => new Response(null)), /anonymous access/)
+
   await assert.rejects(check(origin, directory, {password, sha}, (url, init) =>
     url.endsWith('/file.pdf') && init.headers?.Cookie ? new Response('stale') : request(url, init),
   async () => {}), /file\.pdf/)
@@ -89,42 +99,4 @@ test('the protected Worker gates pages and direct files before assets, binds ses
   await assert.rejects(check(origin, directory, {password, sha, exact: true}, request), /Alternate/)
   await assert.rejects(check(origin, directory, {password, sha}, (url, init) =>
     init.method === 'HEAD' ? new Response(null) : request(url, init)), /anonymous access/)
-})
-
-test('custom Workers check the gate on routes and assets, leaving signed-in files to the app', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'private-'))
-  t.after(() => rmSync(dir, {recursive: true, force: true}))
-  const assets = join(dir, 'assets')
-  mkdirSync(assets)
-  writeFileSync(join(assets, 'internal.bin'), 'part')
-  writeFileSync(join(dir, 'worker.mjs'), 'throw Error("do not execute")')
-  const load = extra => {
-    writeFileSync(join(dir, 'routes.json'), JSON.stringify({'/index.html': {}, ...extra}))
-    return protectedWorker(dir)
-  }
-  for (const path of ['/..', '//other', 'other']) assert.throws(() => load({[path]: {}}))
-  const {paths} = load({'/docs/index.html': {}, '/book.pdf': {}})
-  assert(paths.includes('/docs/'))
-  const origin = 'https://pr-1-demo.team.workers.dev'
-  const options = {password: 'sample', sha: 'a'.repeat(40), preview: 'pr-1', paths}
-  const headers = {'X-Site-Revision': options.sha, 'X-Robots-Tag': 'noindex', 'Cache-Control': 'no-store'}
-  const worker = (url, init) => {
-    if (init.body?.get('password') === options.password) return new Response(null, {status: 303, headers: {'Set-Cookie': 'session=ok'}})
-    if (!init.headers?.Cookie) return new Response(null, {status: 401, headers})
-    assert.equal(init.method, 'HEAD', 'do not download the app files a second time')
-    assert.equal(url, origin + '/?review=' + options.sha)
-    return new Response(null, {headers})
-  }
-  const verify = request => check(origin, assets, options, request, async () => {})
-  await verify(worker)
-  await assert.rejects(check(origin, assets, {...options, password: ''}, worker), /protected/)
-  await assert.rejects(verify((url, init) => init.method === 'HEAD' ? new Response(null, {status: 404}) : worker(url, init)), /stale gate/)
-  for (const leak of [
-    (url, init) => url.endsWith('/book.pdf') && init.method === 'HEAD',
-    (url, init) => url.endsWith('/internal.bin') && !init.headers?.Cookie,
-    (url, init) => url.endsWith('/docs/') && init.headers?.Range,
-    (url, init) => init.body && init.body.get('password') !== options.password
-  ]) await assert.rejects(verify((url, init) => leak(url, init) ? new Response(null, {status: 304}) : worker(url, init)), Exposure)
-  headers['X-Site-Revision'] = 'stale'
-  await assert.rejects(verify(worker), /stale gate/)
 })

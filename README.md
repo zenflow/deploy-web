@@ -4,7 +4,7 @@ Set up, customize, migrate and troubleshoot web app deployments.
 
 > Deploy this site with a preview for every pull request. Show me how to review a change and undo a release.
 
-For a static site on Cloudflare Workers, the agent prepares a GitHub Actions PR and walks you through [one-time setup](skills/deploy-web/references/workers.md). Bring your own build or use plain files. Choose public or password-protected access. [Custom delivery](skills/deploy-web/references/static.md#custom-delivery-behind-the-password) can assemble a protected download from private files. See the [workflow examples](skills/deploy-web/references/static.md).
+For a static site on Cloudflare Workers, the agent prepares a GitHub Actions PR and walks you through [one-time setup](skills/deploy-web/references/workers.md). Bring your own build or use plain files. Choose public or password-protected access. Protected sites can [bring their own Worker](skills/deploy-web/references/static.md#custom-delivery-behind-the-password) to serve files. See the [workflow examples](skills/deploy-web/references/static.md).
 
 > Show me a local preview of this page.
 
