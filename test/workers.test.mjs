@@ -115,23 +115,62 @@ test('the pinned CLI uploads only the selected files and keeps secrets behind th
   assert.equal(live.versions[0].version_id, next)
 })
 
-function previewService(probe, pages = [{result: [{urls: [exact]}], result_info: {total_pages: 1}}], deleted = true) {
+const missing = () => Response.json({success: false, errors: [{code: 10025}]}, {status: 404})
+const found = (id = 'p5') => Response.json({success: true, result: {id, name: preview, urls: [moving]}})
+
+function previewService(probe, pages = [{result: [{urls: [exact]}], result_info: {total_pages: 1}}]) {
   let gone = false
   const request = async (url, {method}) => {
     if (!url.startsWith('https://api.')) return probe(url)
-    if (url.endsWith('previews/pr-5')) return gone ? Response.json({errors: [{code: 10025}]}, {status: 404})
-      : Response.json({success: true, result: {id: 'p5', name: preview, urls: [moving]}})
+    if (url.endsWith('previews/pr-5')) return gone ? missing() : found()
     if (url.includes('p5/deployments?')) {
       const page = new URL(url).searchParams.get('page')
       assert(pages[page - 1], 'Unexpected deployment page ' + page)
       return Response.json({success: true, ...pages[page - 1]})
     }
     assert(!gone && url.endsWith('workers/workers/demo/previews/p5') && method === 'DELETE')
-    gone = deleted
+    gone = true
     return Response.json({success: true})
   }
   return () => workers(site, env, request, async () => {})
 }
+
+test('public close and retry need no deployment list or URL probes, even on a fresh runner', async () => {
+  const connect = previewService(assert.fail, [])
+  const reopened = () => { throw Error('Reopened') }
+  await assert.rejects(connect().retirePublic(preview, reopened), /Reopened/)
+  await connect().retirePublic(preview, () => {})
+  assert.equal(await connect().latest(preview), null)
+  await assert.rejects(connect().retirePublic(preview, reopened), /Reopened/)
+  await connect().retirePublic(preview, () => {})
+})
+
+test('public cleanup rejects changed targets, failed lookups and unconfirmed deletion', async () => {
+  const close = (...responses) => workers(site, env, (url, {method}) => {
+    if (method === 'DELETE') {
+      assert(url.endsWith('/workers/workers/demo/previews/p5') && responses.length === 1)
+      return Response.json({success: true})
+    }
+    assert.equal(method, 'GET')
+    return responses.shift()
+  }).retirePublic(preview, () => {})
+  const failed = (status, ...codes) => Response.json({success: false, errors: codes.map(code => ({code}))}, {status})
+  await assert.rejects(close(found(), found('replacement')), /changed/)
+  await assert.rejects(close(missing(), found()), /still exists/)
+  await assert.rejects(close(found('..')), /identity/)
+  await assert.rejects(close(failed(403, 10000)), /Cloudflare GET/)
+  await assert.rejects(close(failed(404, 10025, 7003)), /Cloudflare GET/)
+  await assert.rejects(close(found(), failed(404, 7003)), /Cloudflare GET/)
+  await assert.rejects(close(found(), found(), failed(500, 10025)), /Cloudflare GET/)
+  await assert.rejects(close(found(), found(), found()), /still exists/)
+})
+
+test('protected cleanup rejects live content, redirects and errors on old deployment URLs', async () => {
+  for (const status of [200, 302, 500]) {
+    const connect = previewService(url => new Response(null, {status: url === moving ? 404 : status}))
+    await assert.rejects(connect().retire(preview, () => {}), /Preview still responds.*deadbeef/)
+  }
+})
 
 test('retirement rechecks ownership, deletes just one Preview and always checks the moving URL', async () => {
   const calls = []
@@ -142,7 +181,7 @@ test('retirement rechecks ownership, deletes just one Preview and always checks 
   await assert.rejects(api.retire(preview, () => { throw Error('Reopened') }), /Reopened/)
   await assert.rejects(api.retire(preview, assert.fail, {path: 'old', urls: [moving]}), /changed/)
   await api.retire(preview, () => {})
-  await api.retire(preview, assert.fail)
+  await api.retire(preview, () => {})
   assert.deepEqual(calls, [moving, exact, moving])
 })
 
@@ -172,39 +211,12 @@ test('retirement stops before deletion on a repeated or incomplete page', async 
   await assert.rejects(retire([{...start, result_info: {total_pages: 1, total_count: 2}}]), /Incomplete Preview/)
 })
 
-function exception(url, code = 1101, marker = 'true') {
-  return new Response(`<title>Worker threw exception | ${new URL(url).host} | Cloudflare </title>
-    <span class="cf-error-code">${code}</span>`, {
-    status: 500, headers: {'Content-Type': 'text/html', 'x-preview-user-error': marker}
-  })
-}
-
-test('only exact links may show the Cloudflare Preview exception after deletion', async () => {
-  const missing = () => new Response(null, {status: 404})
-  const probe = url => url === moving ? missing() : exception(url)
-  await previewService(probe)().retire(preview, () => {})
-  await assert.rejects(previewService(probe, undefined, false)().retire(preview, () => {}), /Preview still exists/)
-  await assert.rejects(previewService(exception)().retire(preview, () => {}), /Preview still responds.*pr-5-/)
-  for (const failure of [
-    () => new Response('still live'),
-    () => new Response(null, {status: 302}),
-    () => new Response('internal error', {status: 500}),
-    () => exception(exact, 1102),
-    () => exception(exact, 1101, 'false'),
-    () => exception(older)
-  ]) {
-    const api = previewService(url => url === moving ? missing() : failure())()
-    await assert.rejects(api.retire(preview, () => {}), /Preview still responds/)
-  }
-})
-
 test('a fresh runner retries saved deployment URLs even if deletion already succeeded', async () => {
   const calls = []
   let offline = true
   const connect = previewService(url => {
     calls.push(url)
     if (url === exact && offline) throw Error('Interrupted')
-    if (url === exact) return exception(url)
     return new Response(null, {status: 404})
   }, [{result: [{urls: [exact]}, {urls: [older]}]}])
   const saved = JSON.stringify(await connect().inventory(preview))
