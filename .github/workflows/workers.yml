@@ -8,6 +8,7 @@ on:
       build: {type: string}
       compatibility-date: {type: string, default: '2027-01-01'}
       password-protected: {type: boolean, default: false}
+      protected-worker: {type: boolean, default: false}
       dry-run: {type: boolean, default: false}
     secrets:
       CLOUDFLARE_ACCOUNT_ID: {required: false}
@@ -27,7 +28,7 @@ jobs:
   build:
     if: >-
       github.event.action != 'closed' &&
-      (!inputs.password-protected || github.event.repository.private) &&
+      (!(inputs.password-protected || inputs.protected-worker) || github.event.repository.private) &&
       ((github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted) ||
        (github.event_name == 'pull_request' && github.base_ref == 'main' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
@@ -52,10 +53,18 @@ jobs:
         id: prepare
         env:
           BUILD: ${{ inputs.build }}
+          CUSTOM: ${{ inputs.protected-worker }}
+          PROTECTED: ${{ inputs.password-protected }}
         run: |
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          [[ "$CUSTOM" == false || "$PROTECTED" == true ]]
           bash -eo pipefail -c "$BUILD"
-          [[ "$(realpath "$DIRECTORY")" == "$GITHUB_WORKSPACE/"* && -f "$DIRECTORY/index.html" ]]
+          [[ "$(realpath "$DIRECTORY")" == "$GITHUB_WORKSPACE/"* ]]
+          if [[ "$CUSTOM" == true ]]; then
+            [[ -d "$DIRECTORY/assets" && -f "$DIRECTORY/worker.mjs" && -f "$DIRECTORY/routes.json" ]]
+          else
+            test -f "$DIRECTORY/index.html"
+          fi
           test ! -L "$DIRECTORY"
           test -z "$(find "$DIRECTORY" \( -type l -o -name .git -o -name '.env*' -o -name '.dev.vars*' -o -name .npmrc -o -name node_modules \) -print -quit)"
           out=$(mktemp -d "$RUNNER_TEMP/site.XXXXXXXX")
@@ -124,6 +133,7 @@ jobs:
           COMPATIBILITY_DATE: ${{ inputs.compatibility-date }}
           DRY_RUN: ${{ inputs.dry-run }}
           PROTECTED: ${{ inputs.password-protected }}
+          CUSTOM: ${{ inputs.protected-worker }}
           CLOUDFLARE_ACCOUNT_ID: ${{ !inputs.dry-run && secrets.CLOUDFLARE_ACCOUNT_ID || '' }}
           CLOUDFLARE_API_TOKEN: ${{ !inputs.dry-run && secrets.CLOUDFLARE_API_TOKEN || '' }}
           SITE_PASSWORD: ${{ !inputs.dry-run && secrets.SITE_PASSWORD || '' }}

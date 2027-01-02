@@ -53,10 +53,20 @@ Use a private repository. Readers with access to GitHub artifacts can read the f
 
 The [gate](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/password.mjs) runs [before every asset](https://developers.cloudflare.com/workers/static-assets/routing/worker-script/). Sign-in lasts seven days per host. POST to `/logout` to sign out. The review link carries the revision. The workflow checks signed-out GET, HEAD and Range requests before signing in. It also tests the alternate deployment or version host. The gate rejects these hosts and `exact` stays empty. When rotating the password, redeploy or retire every retained preview too.
 
+### Custom delivery behind the password
+
+When a download spans private files, keep the same workflow and set both `password-protected: true` and `protected-worker: true`. In the selected directory build only these three entries.
+
+- `assets/` holds private storage. Every file must return 404 to a signed-in direct request.
+- `worker.mjs` is a single bundled ES module. Import [`protect`](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/password.mjs) in the source. Pass `env.SITE_HOST`, `env.SITE_PASSWORD` and `env.REVISION` as host, password and revision. Serve through its authenticated callback using `env.ASSETS`. Return `X-Site-Revision: <revision>` on challenges and successes. Test the actual bundle with a disposable password before upload. The workflow runs this Worker first. Your code is responsible for calling the gate.
+- `routes.json` maps each reader path to an object with a lowercase hex `sha256` of the final bytes. Include `/index.html`. Directory indexes get a trailing-slash check too. Use simple absolute paths with letters, digits, dots, slashes, underscores and hyphens.
+
+Only `assets/` enters storage. The deployment job reads the bundle as data. It checks anonymous access, bad passwords, alternate hosts, hidden assets and signed-in file hashes. On exposure it attempts to retire the affected Preview or disable the still-current production address. Verify containment before retrying. Keep application checks such as PDF seeking in the consuming project.
+
 ## Prove the setup
 
 Use two visibly different commits on a test PR. For a public preview, save the moving link and both revision links from the runs. Verify each revision and that the moving link follows the update. Close without merging. Check all three links independently after closure and again after rerunning cleanup. Confirm none serve the preview and production stayed unchanged. A server error alone cannot prove deletion.
 
 For protected files try signed-out GET, HEAD, Range, wrong credentials and authenticated downloads. Verify old links and direct file URLs cannot serve withdrawn files after an update or closure. Keep app-specific checks such as PDF seeking. Repeat this rehearsal when the relevant behavior changes.
 
-For branch reviews before a PR, custom file delivery or independent publication gates, keep those decisions in the app and use the same [staging](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/static.mjs) and [deployment](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/workers.mjs) modules at one reviewed revision. Preserve the existing approval and withdrawal checks. Never upload private asset parts as a public site.
+For reviews that must precede a PR or releases outside the PR and main workflow, keep those decisions in the app and use the same [staging](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/static.mjs) and [deployment](https://github.com/zenflow/deploy-web/blob/stable/cloudflare/workers.mjs) modules at one reviewed revision. Preserve the existing approval and withdrawal checks. Never upload private asset parts as a public site.

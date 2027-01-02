@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import {hash} from 'node:crypto'
+import {protect} from '../cloudflare/password.mjs'
 import {mkdirSync, mkdtempSync, writeFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare'
-import {check, operation} from '../cloudflare/run.mjs'
+import {check, operation, protectedWorker, Exposure} from '../cloudflare/run.mjs'
 
 test('only main publishes, untrusted or unrelated events stop, and PRs use the head', () => {
   const repo = 'team/site', repository = {full_name: repo}
@@ -89,4 +91,60 @@ test('the protected Worker gates pages and direct files before assets, binds ses
   await assert.rejects(check(origin, directory, {password, sha, exact: true}, request), /Alternate/)
   await assert.rejects(check(origin, directory, {password, sha}, (url, init) =>
     init.method === 'HEAD' ? new Response(null) : request(url, init)), /anonymous access/)
+})
+
+test('a protected Worker serves only the logical URLs, including directory indexes', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'private-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const assets = join(dir, 'assets')
+  mkdirSync(assets)
+  writeFileSync(join(assets, 'internal.bin'), 'part')
+  writeFileSync(join(dir, 'worker.mjs'), 'throw Error("never execute a build with credentials")')
+  const routes = {'/index.html': {sha256: hash('sha256', 'home')}, '/file.txt': {sha256: hash('sha256', 'file')}}
+  const load = value => {
+    writeFileSync(join(dir, 'routes.json'), JSON.stringify(value))
+    return protectedWorker(dir)
+  }
+  for (const bad of [{}, {...routes, '/..': routes['/index.html']}, {...routes, '//other': {}}, {...routes, '/bad': {sha256: 'bad'}}])
+    assert.throws(() => load(bad))
+  const {bundle} = load(routes)
+  assert.match(bundle.toString(), /never execute/)
+  const origin = 'https://pr-1-demo.team.workers.dev'
+  const sha = 'a'.repeat(40), password = 'sample only'
+  const worker = async (url, options) => {
+    const request = new Request(url, options)
+    if (options.body) request.headers.set('Content-Length', String(options.body.toString().length))
+    return protect(request, {host: new URL(origin).host, password, revision: sha,
+      headers: {'Cache-Control': 'private, no-store', 'X-Site-Revision': sha, 'X-Robots-Tag': 'noindex'},
+      serve() {
+        switch (new URL(url).pathname) {
+          case '/': case '/index.html': return new Response('home', {headers: {'X-Site-Revision': sha, 'X-Robots-Tag': 'noindex'}})
+          case '/file.txt': return new Response('file', {headers: {'X-Site-Revision': sha, 'X-Robots-Tag': 'noindex'}})
+          default: return new Response(null, {status: 404})
+        }
+      }})
+  }
+  const options = {password, sha, preview: 'pr-1', routes}
+  const verify = request => check(origin, assets, options, request, async () => {})
+  await verify(worker)
+  let transient = true
+  await verify((url, init) => {
+    if (transient && url.endsWith('/file.txt') && init.method === 'HEAD') {
+      transient = false
+      return new Response(null, {status: 404})
+    }
+    return worker(url, init)
+  })
+  assert(!transient)
+  await assert.rejects(verify((url, init) => init.method === 'HEAD' ? new Response(null, {status: 404}) : worker(url, init)), /stale gate/)
+  await check('https://old-demo.team.workers.dev', assets, {...options, exact: true}, worker)
+  await assert.rejects(check(origin, assets, {...options, password: ''}, worker), /protected/)
+  for (const leak of [
+    (url, init) => url.endsWith('/file.txt') && init.method === 'HEAD',
+    (url, init) => url.endsWith('/internal.bin') && init.headers?.Cookie,
+    (url, init) => url.endsWith('/index.html') && init.headers?.Range,
+    (url, init) => init.body && init.body.get('password') !== password
+  ]) await assert.rejects(verify((url, init) => leak(url, init) ? new Response(null, {status: 304}) : worker(url, init)), Exposure)
+  routes['/file.txt'].sha256 = hash('sha256', 'changed')
+  await assert.rejects(verify(worker), /stale file.*file.txt/)
 })
